@@ -427,6 +427,11 @@ fn traverseproto(g: *lstate.global_State, f: *lobject.Proto) void {
 
     if (f.deoptimized) |o|
         markobject(g, @ptrCast(@alignCast(o)));
+
+    if (f.lazychunk) |chunk| {
+        markobject(g, chunk.envt.obj2gco());
+        markobject(g, chunk.importenv.obj2gco());
+    }
 }
 
 fn traverseclosure(g: *lstate.global_State, cl: *lobject.Closure) void {

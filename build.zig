@@ -1011,7 +1011,6 @@ const LUAU_VM_SOURCE_FILES = [_][]const u8{
     "VM/src/lgc.cpp",
     "VM/src/lgcdebug.cpp",
     "VM/src/linit.cpp",
-    "VM/src/lintlib.cpp",
     "VM/src/lmathlib.cpp",
     "VM/src/lmem.cpp",
     "VM/src/lnumprint.cpp",

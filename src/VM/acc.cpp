@@ -11,6 +11,7 @@ ZIG_EXPORT const unsigned char TString_size = sizeof(TString);
 ZIG_EXPORT const unsigned char Udata_size = sizeof(Udata);
 ZIG_EXPORT const unsigned char LuauBuffer_size = sizeof(LuauBuffer);
 ZIG_EXPORT const unsigned char Proto_size = sizeof(Proto);
+ZIG_EXPORT const unsigned char LuauLazyChunk_size = sizeof(LuauLazyChunk);
 ZIG_EXPORT const unsigned char LocVar_size = sizeof(LocVar);
 ZIG_EXPORT const unsigned char UpVal_size = sizeof(UpVal);
 ZIG_EXPORT const unsigned char Closure_size = sizeof(Closure);

@@ -26,8 +26,7 @@ ZIG_EXPORT const char* ZIG_LUAU_COMPILER(compile_ParseResult)(
     const Luau::ParseResult* result,
     Luau::AstNameTable* names,
     size_t* len,
-    lua_CompileOptions* options,
-    Luau::BytecodeEncoder* encoder = nullptr
+    lua_CompileOptions* options
 ) {
     Luau::CompileOptions opts;
 
@@ -50,7 +49,7 @@ ZIG_EXPORT const char* ZIG_LUAU_COMPILER(compile_ParseResult)(
 
     try
     {
-        Luau::BytecodeBuilder bcb(encoder);
+        Luau::BytecodeBuilder bcb;
         Luau::compileOrThrow(bcb, *result, *names, opts);
 
         return outputBytes(bcb.getBytecode(), len);
@@ -68,8 +67,7 @@ ZIG_EXPORT int ZIG_LUAU_COMPILER(compileLoad_ParseResult)(
     lua_State* L,
     const char* moduleName,
     const lua_CompileOptions* options,
-    int env,
-    Luau::BytecodeEncoder* encoder = nullptr
+    int env
 ) {
     Luau::CompileOptions opts;
 
@@ -93,7 +91,7 @@ ZIG_EXPORT int ZIG_LUAU_COMPILER(compileLoad_ParseResult)(
 
     try
     {
-        Luau::BytecodeBuilder bcb(encoder);
+        Luau::BytecodeBuilder bcb;
         Luau::compileOrThrow(bcb, *result, *names, opts);
 
         std::string bytecode = bcb.getBytecode();

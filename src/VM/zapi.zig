@@ -288,11 +288,6 @@ pub fn Ztolstringkc(L: *lua.State, idx: i32, buf: *[STR_BUF_SIZE]u8) []const u8 
             return buf[0..end];
         },
         .String => return L.tolstring(idx).?,
-        .Integer => {
-            const l = lapi.Atoobject(L, idx).?.lvalue();
-            const w = std.fmt.bufPrint(buf, "{d}", .{l}) catch unreachable; // should be able to fit
-            return w;
-        },
         else => {
             const ptr = L.topointer(idx);
             const w = std.fmt.bufPrint(buf, "{s}: 0x{x:016}", .{ lapi.typename(L.typeOf(idx)), @intFromPtr(ptr) }) catch unreachable; // should be able to fit

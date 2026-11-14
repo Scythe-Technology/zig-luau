@@ -73,7 +73,6 @@ extern "c" fn zig_Luau_Compiler_compile_ParseResult(
     *const Lexer.AstNameTable,
     *usize,
     ?*const CompileOptions,
-    ?*anyopaque,
 ) ?[*]const u8;
 extern "c" fn zig_Luau_Compiler_compileLoad_ParseResult(
     *const Parser.ParseResult,
@@ -82,7 +81,6 @@ extern "c" fn zig_Luau_Compiler_compileLoad_ParseResult(
     [*c]const u8,
     ?*const CompileOptions,
     c_int,
-    ?*anyopaque,
 ) c_int;
 extern "c" fn zig_Luau_Compiler_compileLoad(
     *lua.State,
@@ -101,7 +99,7 @@ pub fn compileParseResult(
     options: ?CompileOptions,
 ) error{OutOfMemory}![]const u8 {
     var size: usize = 0;
-    const bytes = zig_Luau_Compiler_compile_ParseResult(parseResult, namesTable, &size, if (options) |*o| o else null, null) orelse return error.OutOfMemory;
+    const bytes = zig_Luau_Compiler_compile_ParseResult(parseResult, namesTable, &size, if (options) |*o| o else null) orelse return error.OutOfMemory;
     defer zig_Luau_Compiler_compile_free(@ptrCast(@constCast(bytes)));
     return try allocator.dupe(u8, bytes[0..size]);
 }
@@ -114,7 +112,7 @@ pub fn compileLoadParseResult(
     options: ?CompileOptions,
     env: i32,
 ) error{Fail}!void {
-    if (zig_Luau_Compiler_compileLoad_ParseResult(parseResult, namesTable, L, moduleName, if (options) |*o| o else null, env, null) != 0)
+    if (zig_Luau_Compiler_compileLoad_ParseResult(parseResult, namesTable, L, moduleName, if (options) |*o| o else null, env) != 0)
         return error.Fail;
 }
 

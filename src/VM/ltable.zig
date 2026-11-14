@@ -92,32 +92,6 @@ fn hashnum(t: *const LuaTable, n: f64) [*]LuaNode {
     return hashpow2(t, h2);
 }
 
-fn hashint(t: *const LuaTable, n: i64) [*]LuaNode {
-    comptime std.debug.assert(@sizeOf(i64) == @sizeOf(u32) * 2); // expected a 8-byte integer;
-    var i: [2]u32 = undefined;
-    @memcpy(i[0..], &@as([2]u32, @bitCast(n)));
-
-    var h1: u32 = i[0];
-    var h2: u32 = i[1];
-
-    // finalizer from MurmurHash64B
-    const m: u32 = 0x5bd1e995;
-
-    if (comptime !ALT_HASH_FUNCTION) {
-        h1 ^= h2 >> 18;
-        h1 *%= m;
-        h2 ^= h1 >> 22;
-        h2 *%= m;
-        h1 ^= h2 >> 17;
-        h1 *%= m;
-        h2 ^= h1 >> 19;
-        h2 *%= m;
-    }
-
-    // ... truncated to 32-bit output (normally hash is equal to (uint64_t(h1) << 32) | h2, but we only really need the lower 32-bit half)
-    return hashpow2(t, h2);
-}
-
 fn hashvec(t: *const LuaTable, v: []const lua.config.VECTOR_TYPE) [*]LuaNode {
     if (comptime !lua.config.VECTOR_DOUBLE) {
         var i: [LUA_VECTOR_SIZE]u32 = undefined;
@@ -179,7 +153,6 @@ fn mainposition(t: *const LuaTable, key: *const TValue) [*]LuaNode {
     comptime std.debug.assert(@alignOf(LuaNode) == @alignOf(TValue));
     return switch (key.typeOf()) {
         .Number => hashnum(t, key.nvalue()),
-        .Integer => hashint(t, key.lvalue()),
         .Vector => hashvec(t, key.vvalue()),
         .String => hashstr(t, key.tsvalue()),
         .Boolean => hashboolean(t, key.bvalue()),
@@ -196,7 +169,6 @@ fn HashKey(comptime Tag: lua.Type) type {
         .Boolean => bool,
         .LightUserdata => ?*const anyopaque,
         .Number => f64,
-        .Integer => i64,
         .Vector => []const lua.config.VECTOR_TYPE,
         .String => *lobject.TString,
         @fromBackingInt(LUA_TGCO) => *lstate.GCObject,
@@ -210,7 +182,6 @@ fn mainpositiontagged(comptime Tag: lua.Type, t: *const LuaTable, key: HashKey(T
         .Boolean => @ptrCast(hashboolean(t, key)),
         .LightUserdata => @ptrCast(hashpointer(t, key)),
         .Number => @ptrCast(hashnum(t, key)),
-        .Integer => @ptrCast(hashint(t, key)),
         .Vector => @ptrCast(hashvec(t, key)),
         .String => @ptrCast(hashstr(t, key)),
         @fromBackingInt(LUA_TGCO) => @ptrCast(hashpointer(t, @ptrCast(key))),
@@ -224,7 +195,6 @@ fn rawequalkeyvalue(comptime Tag: lua.Type, t1: *const lobject.TKey, key: HashKe
     return switch (comptime Tag) {
         .Boolean => t1.bvalue() == key,
         .Number => t1.nvalue() == key,
-        .Integer => t1.lvalue() == key,
         .Vector => lnumutils.iveceq(t1.vvalue(), key),
         @fromBackingInt(LUA_TGCO) => t1.gcvalue() == key,
         else => @compileError("bad table key tag"),
@@ -797,7 +767,6 @@ pub fn Hget(t: *LuaTable, key: *const TValue) *const TValue {
 
             return chainsearchtagged(.Number, t, n);
         },
-        .Integer => return chainsearchtagged(.Integer, t, key.lvalue()),
         .Vector => return chainsearchtagged(.Vector, t, key.vvalue()),
         .String => return Hgetstr(t, key.tsvalue()),
         else => return chainsearchtagged(@fromBackingInt(LUA_TGCO), t, key.gcvalue()),
@@ -829,7 +798,6 @@ pub fn Hnewkey(L: *lua.State, t: *LuaTable, key: *const TValue) Error!*TValue {
 
             return newkeytagged(.Number, false, L, t, key, n, -1);
         },
-        .Integer => return newkeytagged(.Integer, false, L, t, key, key.lvalue(), -1),
         .Vector => {
             if (lnumutils.ivecisnan(key.vvalue()))
                 return error.@"table index contains nan";

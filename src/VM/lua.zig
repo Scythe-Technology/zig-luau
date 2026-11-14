@@ -81,7 +81,6 @@ pub const Type = if (!config.VECTOR_DOUBLE) enum(i6) {
     Boolean = c.LUA_TBOOLEAN, // must be 1 due to l_isfalse
     LightUserdata = c.LUA_TLIGHTUSERDATA,
     Number = c.LUA_TNUMBER,
-    Integer = c.LUA_TINTEGER,
 
     // When vector components are 'float', vector fits into the TValue
     Vector = c.LUA_TVECTOR,
@@ -123,7 +122,6 @@ pub const Type = if (!config.VECTOR_DOUBLE) enum(i6) {
     Boolean = c.LUA_TBOOLEAN, // must be 1 due to l_isfalse
     LightUserdata = c.LUA_TLIGHTUSERDATA,
     Number = c.LUA_TNUMBER,
-    Integer = c.LUA_TINTEGER,
     String = c.LUA_TSTRING, // all types above this must be value types, all types below this must be GC types - see iscollectable
     Table = c.LUA_TTABLE,
     Function = c.LUA_TFUNCTION,

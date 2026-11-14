@@ -1,6 +1,8 @@
 const c = @import("c");
 const std = @import("std");
 
+const Bytecode = @import("../Common/Bytecode.zig");
+
 const lgc = @import("lgc.zig");
 const lua = @import("lua.zig");
 const lstate = @import("lstate.zig");
@@ -29,7 +31,6 @@ pub const Value = extern union {
     p: ?*anyopaque,
     n: f64,
     b: c_int,
-    l: i64,
     /// v[0], v[1] live here; v[2] lives in TValue::extra
     v: [2]f32,
 };
@@ -55,9 +56,6 @@ pub const TValue = extern struct {
     }
     pub inline fn ttisnumber(obj: *const TValue) bool {
         return obj.ttype() == @backingInt(lua.Type.Number);
-    }
-    pub inline fn ttisinteger(obj: *const TValue) bool {
-        return obj.ttype() == @backingInt(lua.Type.Integer);
     }
     pub inline fn ttisstring(obj: *const TValue) bool {
         return obj.ttype() == @backingInt(lua.Type.String);
@@ -112,10 +110,6 @@ pub const TValue = extern struct {
     pub inline fn nvalue(obj: *const TValue) f64 {
         std.debug.assert(obj.ttisnumber());
         return obj.value.n;
-    }
-    pub inline fn lvalue(obj: *const TValue) i64 {
-        std.debug.assert(obj.ttisinteger());
-        return obj.value.l;
     }
     pub inline fn vvalue(obj: *const TValue) []const f32 {
         std.debug.assert(obj.ttisvector());
@@ -184,10 +178,6 @@ pub const TValue = extern struct {
     pub inline fn setnvalue(obj: *TValue, x: f64) void {
         obj.value.n = x;
         obj.settype(.Number);
-    }
-    pub inline fn setlvalue(obj: *TValue, x: i64) void {
-        obj.value.l = x;
-        obj.settype(.Integer);
     }
     pub inline fn setvvalue(
         obj: *TValue,
@@ -471,9 +461,38 @@ pub const Proto = extern struct {
     deoptimized: ?*Proto,
     cost: u64,
 
+    // Set while the proto is a lazy-load stub (luau_loadlazy)
+    lazychunk: ?*LuauLazyChunk,
+
     pub inline fn obj2gco(obj: *Proto) *lstate.GCObject {
         return @ptrCast(@alignCast(obj));
     }
+};
+
+// LBC_TYPE_TAGGED_USERDATA_END - LBC_TYPE_TAGGED_USERDATA_BASE
+const userdataTypeLimit = @as(u32, @intCast(@backingInt(Bytecode.BytecodeType.TYPE_TAGGED_USERDATA_END) - @backingInt(Bytecode.BytecodeType.TYPE_TAGGED_USERDATA_BASE)));
+
+// The bytecode of a luau_loadlazy chunk, shared by all of its stubs
+pub const LuauLazyChunk = extern struct {
+    data: [*]const u8,
+    size: usize,
+    owner: ?*anyopaque,
+    release: ?*const fn (owner: ?*anyopaque) callconv(.c) void,
+
+    refs: u32, // the load, every stub and every build in progress
+
+    envt: *LuaTable,
+    importenv: *LuaTable,
+
+    memcat: u8,
+    version: u8,
+    typesversion: u8,
+    userdataRemapping: [userdataTypeLimit]u8,
+
+    stringOffsets: ?[*]u32, // offset of each string's length
+    stringCount: u32,
+    protoOffsets: ?[*]u32, // offset of each function's maxstacksize byte
+    protoCount: u32,
 };
 
 pub const LocVar = extern struct {
@@ -599,9 +618,6 @@ pub const TKey = extern struct {
     pub inline fn ttisnumber(obj: *const TKey) bool {
         return obj.ttype() == @backingInt(lua.Type.Number);
     }
-    pub inline fn ttisinteger(obj: *const TKey) bool {
-        return obj.ttype() == @backingInt(lua.Type.Integer);
-    }
     pub inline fn ttisstring(obj: *const TKey) bool {
         return obj.ttype() == @backingInt(lua.Type.String);
     }
@@ -644,10 +660,6 @@ pub const TKey = extern struct {
     pub inline fn nvalue(obj: *const TKey) f64 {
         std.debug.assert(obj.ttisnumber());
         return obj.value.n;
-    }
-    pub inline fn lvalue(obj: *const TKey) i64 {
-        std.debug.assert(obj.ttisinteger());
-        return obj.value.l;
     }
     pub inline fn vvalue(obj: *const TKey) []const lua.config.VECTOR_TYPE {
         std.debug.assert(obj.ttisvector());
@@ -943,7 +955,6 @@ pub fn OrawequalObj(t1: *const TValue, t2: *const TValue) bool {
         .None => unreachable,
         .Nil => return true,
         .Number => return t1.nvalue() == t2.nvalue(),
-        .Integer => return t1.lvalue() == t2.lvalue(),
         .Vector => return lnumutils.iveceq(t1.vvalue(), t2.vvalue()),
         .Boolean => return t1.bvalue() == t2.bvalue(),
         .LightUserdata => return t1.pvalue() == t2.pvalue() and t1.lightuserdatatag() == t2.lightuserdatatag(),
@@ -962,7 +973,6 @@ pub fn OrawequalKey(t1: *const TKey, t2: *const TValue) bool {
         .None => unreachable,
         .Nil => return true,
         .Number => return t1.nvalue() == t2.nvalue(),
-        .Integer => return t1.lvalue() == t2.lvalue(),
         .Vector => return lnumutils.iveceq(t1.vvalue(), t2.vvalue()),
         .Boolean => return t1.bvalue() == t2.bvalue(),
         .LightUserdata => return t1.pvalue() == t2.pvalue() and t1.lightuserdatatag() == t2.lightuserdatatag(),
@@ -997,6 +1007,7 @@ test "size match" {
         extern "c" const Udata_size: u8;
         extern "c" const LuauBuffer_size: u8;
         extern "c" const Proto_size: u8;
+        extern "c" const LuauLazyChunk_size: u8;
         extern "c" const LocVar_size: u8;
         extern "c" const UpVal_size: u8;
         extern "c" const Closure_size: u8;
@@ -1019,6 +1030,7 @@ test "size match" {
     try std.testing.expect(Sizes.Udata_size == @sizeOf(Udata));
     try std.testing.expect(Sizes.LuauBuffer_size == @sizeOf(Buffer));
     try std.testing.expect(Sizes.Proto_size == @sizeOf(Proto));
+    try std.testing.expect(Sizes.LuauLazyChunk_size == @sizeOf(LuauLazyChunk));
     try std.testing.expect(Sizes.LocVar_size == @sizeOf(LocVar));
     try std.testing.expect(Sizes.UpVal_size == @sizeOf(UpVal));
     try std.testing.expect(Sizes.Closure_size == @sizeOf(Closure));

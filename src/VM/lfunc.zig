@@ -7,6 +7,7 @@ const lmem = @import("lmem.zig");
 const lstate = @import("lstate.zig");
 const lcommon = @import("lcommon.zig");
 const lobject = @import("lobject.zig");
+const lvmload = @import("lvmload.zig");
 
 pub inline fn sizeCclosure(n: u8) usize {
     return @offsetOf(lobject.Closure, "d") + @offsetOf(lobject.Closure.ValueUnion.C, "upvals") + (@sizeOf(lobject.TValue) * @as(usize, @intCast(n)));
@@ -70,6 +71,7 @@ pub fn Fnewproto(L: *lua.State) !*lobject.Proto {
     f.optimized = null;
     f.deoptimized = null;
     f.cost = 0;
+    f.lazychunk = null;
 
     return f;
 }
@@ -138,7 +140,11 @@ pub fn Fcloseupval(L: *lua.State, uv: *lobject.UpVal, dead: bool) void {
 }
 
 pub fn Ffreeproto(L: *lua.State, f: *lobject.Proto, page: *lmem.lua_Page) void {
-    lmem.Mfreearray(L, lcommon.Instruction, f.code, @intCast(f.sizecode), f.header.memcat);
+    // a lazy-load stub's code is a static instruction
+    if (f.lazychunk) |chunk|
+        lvmload.Vreleaselazychunk(L, chunk)
+    else
+        lmem.Mfreearray(L, lcommon.Instruction, f.code, @intCast(f.sizecode), f.header.memcat);
     lmem.Mfreearray(L, ?*lobject.Proto, f.p, @intCast(f.sizep), f.header.memcat);
     lmem.Mfreearray(L, lobject.TValue, f.k, @intCast(f.sizek), f.header.memcat);
     if (f.lineinfo) |li|

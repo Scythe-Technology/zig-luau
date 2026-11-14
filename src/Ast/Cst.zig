@@ -16,7 +16,6 @@ pub const Node = extern struct {
         parametrized_attr,
         expr_group,
         expr_constant_number,
-        expr_constant_integer,
         expr_constant_string,
         expr_call,
         expr_index_expr,
@@ -61,7 +60,6 @@ pub const Node = extern struct {
                 .parametrized_attr => ParametrizedAttr,
                 .expr_group => ExprGroup,
                 .expr_constant_number => ExprConstantNumber,
-                .expr_constant_integer => ExprConstantInteger,
                 .expr_constant_string => ExprConstantString,
                 .expr_call => ExprCall,
                 .expr_index_expr => ExprIndexExpr,
@@ -146,12 +144,6 @@ pub const ExprGroup = extern struct {
 
 pub const ExprConstantNumber = extern struct {
     classIndex: Node.Kind = .expr_constant_number,
-
-    value: Ast.Array(u8),
-};
-
-pub const ExprConstantInteger = extern struct {
-    classIndex: Node.Kind = .expr_constant_integer,
 
     value: Ast.Array(u8),
 };
@@ -545,7 +537,6 @@ test "CstValuesCheck" {
         pub extern "c" const CstParametrizedAttrIndex: u8;
         pub extern "c" const CstExprGroupIndex: u8;
         pub extern "c" const CstExprConstantNumberIndex: u8;
-        pub extern "c" const CstExprConstantIntegerIndex: u8;
         pub extern "c" const CstExprConstantStringIndex: u8;
         pub extern "c" const CstExprCallIndex: u8;
         pub extern "c" const CstExprIndexExprIndex: u8;
@@ -588,7 +579,6 @@ test "CstValuesCheck" {
 
         pub extern "c" const CstExprGroupSize: usize;
         pub extern "c" const CstExprConstantNumberSize: usize;
-        pub extern "c" const CstExprConstantIntegerSize: usize;
         pub extern "c" const CstExprConstantStringSize: usize;
         pub extern "c" const CstExprCallSize: usize;
         pub extern "c" const CstExprIndexExprSize: usize;

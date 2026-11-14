@@ -43,7 +43,6 @@ pub const typenames = if (!lua.config.VECTOR_DOUBLE) [_][:0]const u8{
 
     "userdata",
     "number",
-    "integer",
     "vector",
 
     "string",
@@ -62,7 +61,6 @@ pub const typenames = if (!lua.config.VECTOR_DOUBLE) [_][:0]const u8{
 
     "userdata",
     "number",
-    "integer",
 
     "string",
 

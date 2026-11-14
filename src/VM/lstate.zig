@@ -698,6 +698,7 @@ pub const lua_State = extern struct {
 
     // lvmload
     pub const load = lvmload.load;
+    pub const loadlazy = lvmload.loadlazy;
 
     // libraries
     pub const openbase = lbaselib.open;

@@ -63,7 +63,6 @@ pub const Node = extern struct {
         expr_constant_nil,
         expr_constant_bool,
         expr_constant_number,
-        expr_constant_integer,
         expr_constant_string,
         expr_local,
         expr_global,
@@ -127,7 +126,6 @@ pub const Node = extern struct {
                 .expr_constant_nil => ExprConstantNil,
                 .expr_constant_bool => ExprConstantBool,
                 .expr_constant_number => ExprConstantNumber,
-                .expr_constant_integer => ExprConstantInteger,
                 .expr_constant_string => ExprConstantString,
                 .expr_local => ExprLocal,
                 .expr_global => ExprGlobal,
@@ -472,7 +470,6 @@ pub const ConstantNumberParseResult = enum(c_int) {
     Malformed = 2,
     BinOverflow = 3,
     HexOverflow = 4,
-    IntOverflow = 5,
 };
 
 pub const ExprConstantNumber = extern struct {
@@ -482,26 +479,6 @@ pub const ExprConstantNumber = extern struct {
     location: Location,
 
     value: f64,
-    parseResult: ConstantNumberParseResult,
-
-    pub const is = IsFn;
-    pub const as = AsCastFn;
-    pub const asExpr = AsExprCastFn;
-    pub const asStat = AsStatCastFn;
-    pub const asType = AsTypeCastFn;
-
-    pub fn visit(self: *@This(), visitor: anytype) !void {
-        _ = try Visitor.visit(visitor, self);
-    }
-};
-
-pub const ExprConstantInteger = extern struct {
-    vtable: *const anyopaque,
-
-    classIndex: Node.Kind = .expr_constant_integer,
-    location: Location,
-
-    value: i64,
     parseResult: ConstantNumberParseResult,
 
     pub const is = IsFn;
@@ -1625,11 +1602,23 @@ pub const StatClass = extern struct {
     location: Location,
     hasSemicolon: bool = false,
 
-    name: Name,
+    // exprName is populated if declModifier is None, otherwise localName is populated
+    name: extern union {
+        exprName: ?*Expr,
+        localName: ?*Local,
+    },
     super: ?*Expr = null,
     members: Array(ClassMember),
-    exported: bool,
+    declModifier: DeclModifier,
     open: bool,
+
+    // Neither functions nor classes currently support `export const` declarations, so we use an enum here
+    pub const DeclModifier = enum(c_int) {
+        None,
+        Local,
+        Const,
+        Export,
+    };
 
     pub const is = IsFn;
     pub const as = AsCastFn;
@@ -1760,7 +1749,6 @@ pub const TypeTable = extern struct {
 
     props: Array(TableProp),
     indexer: ?*TableIndexer,
-    isExact: bool = false,
 
     pub const is = IsFn;
     pub const as = AsCastFn;
@@ -2339,7 +2327,6 @@ test "AstValuesCheck" {
         pub extern "c" const AstExprConstantNilIndex: u8;
         pub extern "c" const AstExprConstantBoolIndex: u8;
         pub extern "c" const AstExprConstantNumberIndex: u8;
-        pub extern "c" const AstExprConstantIntegerIndex: u8;
         pub extern "c" const AstExprConstantStringIndex: u8;
         pub extern "c" const AstExprLocalIndex: u8;
         pub extern "c" const AstExprGlobalIndex: u8;
@@ -2400,7 +2387,6 @@ test "AstValuesCheck" {
         pub extern "c" const AstExprConstantNilSize: usize;
         pub extern "c" const AstExprConstantBoolSize: usize;
         pub extern "c" const AstExprConstantNumberSize: usize;
-        pub extern "c" const AstExprConstantIntegerSize: usize;
         pub extern "c" const AstExprConstantStringSize: usize;
         pub extern "c" const AstExprLocalSize: usize;
         pub extern "c" const AstExprGlobalSize: usize;
