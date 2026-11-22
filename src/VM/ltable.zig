@@ -189,9 +189,8 @@ fn mainpositiontagged(comptime Tag: lua.Type, t: *const LuaTable, key: HashKey(T
     };
 }
 
-// TODO: remove with FFlagLuauTableFindImprovement
-// For static luaO_rawequalKey dispatch on a known tag (or GCO). Only used specializations are implemented
-fn rawequalkeyvalue(comptime Tag: lua.Type, t1: *const lobject.TKey, key: HashKey(Tag)) bool {
+// For static raw equality dispatch on a known tag
+fn rawequalvalue(comptime Tag: lua.Type, t1: *const lobject.TKey, key: HashKey(Tag)) bool {
     return switch (comptime Tag) {
         .Boolean => t1.bvalue() == key,
         .Number => t1.nvalue() == key,
@@ -202,12 +201,12 @@ fn rawequalkeyvalue(comptime Tag: lua.Type, t1: *const lobject.TKey, key: HashKe
 }
 
 // Lookup a node in the main position of the key or look through the node chain
-fn chainsearchtagged(comptime Tag: lua.Type, t: *const LuaTable, key: HashKey(Tag)) *const TValue {
+fn chainsearchtagged(comptime Tag: lua.Type, t: *const LuaTable, key: HashKey(Tag), keytag: lua.Type) *const TValue {
     var n = mainpositiontagged(Tag, t, key);
 
     // check whether `key' is somewhere in the chain
     while (true) {
-        if (n.gkey().typeOf() == Tag and rawequalkeyvalue(Tag, n.gkey(), key))
+        if (n.gkey().typeOf() == keytag and rawequalvalue(Tag, n.gkey(), key))
             return n.gval();
 
         if (n.gnext() == 0)
@@ -757,7 +756,7 @@ pub fn Hgetp(t: *LuaTable, key: ?*anyopaque, tag: c_int) *const TValue {
 pub fn Hget(t: *LuaTable, key: *const TValue) *const TValue {
     switch (key.typeOf()) {
         .Nil => return lobject.Onilobject,
-        .Boolean => return chainsearchtagged(.Boolean, t, key.bvalue()),
+        .Boolean => return chainsearchtagged(.Boolean, t, key.bvalue(), .Boolean),
         .LightUserdata => return Hgetp(t, key.pvalue(), key.lightuserdatatag()), // special search function with tag comparison
         .Number => {
             const n = key.nvalue();
@@ -765,11 +764,11 @@ pub fn Hget(t: *LuaTable, key: *const TValue) *const TValue {
             if (@as(f64, @floatFromInt(k)) == n) // index is int?
                 return Hgetnum(t, k); // use specialized version
 
-            return chainsearchtagged(.Number, t, n);
+            return chainsearchtagged(.Number, t, n, .Number);
         },
-        .Vector => return chainsearchtagged(.Vector, t, key.vvalue()),
+        .Vector => return chainsearchtagged(.Vector, t, key.vvalue(), .Vector),
         .String => return Hgetstr(t, key.tsvalue()),
-        else => return chainsearchtagged(@fromBackingInt(LUA_TGCO), t, key.gcvalue()),
+        else => return chainsearchtagged(@fromBackingInt(LUA_TGCO), t, key.gcvalue(), key.typeOf()),
     }
 }
 
