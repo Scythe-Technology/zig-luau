@@ -21,7 +21,7 @@ pub fn build(b: *Build) !void {
     const minor = minor_parsed.value;
     minor_parsed.deinit();
 
-    const version = std.SemanticVersion{ .major = major, .minor = minor, .patch = 0 };
+    const version: std.SemanticVersion = .{ .major = major, .minor = minor, .patch = 0 };
 
     const luau_dep = b.dependency("luau", .{});
 
@@ -53,6 +53,8 @@ pub fn build(b: *Build) !void {
 
     const no_llvm = b.option(bool, "no_llvm", "Build without llvm (tests only + best with zig backend)") orelse false;
     const no_bin = b.option(bool, "no_bin", "Build without binary artifacts") orelse false;
+
+    const sanitize_c = b.option(std.zig.SanitizeC, "sanitize_c", "Enable C sanitizers");
 
     const cxxflags = b.option([]const []const u8, "cxxflag", "Build C/C++ compile flags") orelse &.{};
 
@@ -114,10 +116,10 @@ pub fn build(b: *Build) !void {
     const libAst = buildAst(b, target, luau_dep, optimize, version, compile_flags, libCommon);
     const libBytecode = buildBytecode(b, target, luau_dep, optimize, version, compile_flags, libCommon);
     const libCompiler = buildCompiler(b, target, luau_dep, optimize, version, compile_flags, libAst, libBytecode);
-    const libVM = buildVM(b, target, luau_dep, optimize, version, compile_flags, libCommon);
+    const libVM = buildVM(b, target, luau_dep, optimize, version, compile_flags, sanitize_c, libCommon);
     const libInliner = buildInliner(b, target, luau_dep, optimize, version, compile_flags, libVM, libBytecode);
     const libConfig = buildConfig(b, target, luau_dep, optimize, version, compile_flags, libCommon, libAst, libCompiler, libVM);
-    const libCodeGen = buildCodeGen(b, target, luau_dep, optimize, version, compile_flags, libVM);
+    const libCodeGen = buildCodeGen(b, target, luau_dep, optimize, version, compile_flags, sanitize_c, libVM);
     const libAnalysis = try buildAnalysis(b, target, luau_dep, optimize, version, compile_flags, libAst, libConfig, libCompiler, libVM);
 
     const mod = b.addModule("root", .{
@@ -591,12 +593,14 @@ fn buildCodeGen(
     optimize: std.builtin.OptimizeMode,
     version: std.SemanticVersion,
     flags: []const []const u8,
+    sanitize_c: ?std.zig.SanitizeC,
     libVM: *Step.Compile,
 ) *Step.Compile {
     const mod = b.createModule(.{
         .target = target,
         .optimize = optimize,
         .link_libcpp = true,
+        .sanitize_c = sanitize_c,
     });
 
     const lib = b.addLibrary(.{
@@ -628,12 +632,14 @@ fn buildVM(
     optimize: std.builtin.OptimizeMode,
     version: std.SemanticVersion,
     flags: []const []const u8,
+    sanitize_c: ?std.zig.SanitizeC,
     libCommon: *Step.Compile,
 ) *Step.Compile {
     const mod = b.createModule(.{
         .target = target,
         .optimize = optimize,
         .link_libcpp = true,
+        .sanitize_c = sanitize_c,
     });
 
     const lib = b.addLibrary(.{
