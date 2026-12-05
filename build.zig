@@ -88,6 +88,9 @@ pub fn build(b: *Build) !void {
         else => {},
     }
 
+    if (use_double_vector)
+        headers.defineCMacro("LUA_VECTOR_DOUBLE", "1");
+
     const c_module = headers.createModule();
 
     var FLAGS: std.ArrayList([]const u8) = .empty;
@@ -1033,7 +1036,6 @@ const LUAU_VM_SOURCE_FILES = [_][]const u8{
     "VM/src/lutf8lib.cpp",
     "VM/src/lvmexecute.cpp",
     "VM/src/lveclib.cpp",
-    "VM/src/lvector.cpp",
     "VM/src/lvmload.cpp",
     "VM/src/lvmutils.cpp",
 };

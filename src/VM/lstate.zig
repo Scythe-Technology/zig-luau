@@ -226,8 +226,8 @@ const ExecutionCallbacks = extern struct {
     commitfunctions: ?*const fn (L: *lua_State) callconv(.c) void = null,
 };
 
-const TAGGED_PAGESET_BASE: comptime_int = @backingInt(lua.Type.String);
-const TAGGED_PAGESET_SIZE: comptime_int = lua.Type.T_COUNT - TAGGED_PAGESET_BASE;
+pub const TAGGED_PAGESET_BASE: comptime_int = @backingInt(lua.Type.String);
+pub const TAGGED_PAGESET_SIZE: comptime_int = lua.Type.T_COUNT - TAGGED_PAGESET_BASE;
 
 pub const LuauPageset = extern struct {
     freepages: [lua.config.SIZECLASSES]?*lmem.lua_Page, // cage GCO free pages, per size class

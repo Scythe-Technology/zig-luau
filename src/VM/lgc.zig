@@ -9,7 +9,6 @@ const lfunc = @import("lfunc.zig");
 const ltable = @import("ltable.zig");
 const ludata = @import("ludata.zig");
 const lclass = @import("lclass.zig");
-const lvector = @import("lvector.zig");
 const lstring = @import("lstring.zig");
 const lbuffer = @import("lbuffer.zig");
 const lcommon = @import("lcommon.zig");
@@ -716,7 +715,7 @@ fn freeobj(L: *lua.State, o: *lstate.GCObject, page: *lmem.lua_Page) void {
         },
         @backingInt(lua.Type.String) => lstring.Sfree(L, o.tots(), page),
         @backingInt(lua.Type.Userdata) => ludata.Ufreeudata(L, o.tou(), page),
-        @backingInt(lua.Type.Vector) => lvector.Vecfreevector(L, o.tovec(), page),
+        @backingInt(lua.Type.Vector) => lmem.Mfreevector(L, o.tovec(), page),
         @backingInt(lua.Type.Buffer) => lbuffer.Bfreebuffer(L, o.tobuf(), page),
         @backingInt(lua.Type.Class) => lclass.Rfreeclass(L, o.toclass(), page),
         @backingInt(lua.Type.Object) => lclass.Rfreeobject(L, o.toobject(), page),
@@ -926,6 +925,12 @@ fn atomic(L: *lua.State) Errorset.Table!usize {
     g.currentwhite = otherwhite(g);
     g.sweepgcopage = g.allgcopages;
     g.sweepgcopage_cage = g.allgcopages_cage;
+
+    g.sweeppageset = 0;
+
+    for (&g.taggedpageset) |*pageset|
+        pageset.sweeppage = pageset.allpages;
+
     g.gcstate = GCSsweep;
 
     return work;
@@ -975,6 +980,24 @@ fn sweepgcopage(L: *lua.State, page: *lmem.lua_Page) usize {
     return @divTrunc(@intFromPtr(end) - @intFromPtr(start), @as(usize, @intCast(blockSize)));
 }
 
+fn sweeppageset(L: *lua.State, pageset: *?*lmem.lua_Page, cost_in: usize, limit: usize, typ: i32) usize {
+    var cost = cost_in;
+    while (pageset.* != null and cost < limit) {
+        const page = pageset.*.?;
+        const next = lmem.Mgetnextpage(page); // page sweep might destroy the page
+
+        const steps: usize = switch (typ) {
+            -1, @backingInt(lua.Type.Buffer) => sweepgcopage(L, page),
+            @backingInt(lua.Type.Vector) => lmem.Msweepvectorpage(L, page, otherwhite(L.global), Cwhite(L.global)),
+            else => unreachable,
+        };
+
+        pageset.* = next;
+        cost += steps * GC_SWEEPPAGESTEPCOST;
+    }
+    return cost;
+}
+
 fn gcstep(L: *lua.State, limit: usize) Errorset.Table!usize {
     var cost: usize = 0;
     const g = L.global;
@@ -1018,26 +1041,23 @@ fn gcstep(L: *lua.State, limit: usize) Errorset.Table!usize {
             std.debug.assert(g.gcstate == GCSsweep);
         },
         GCSsweep => {
-            while (g.sweepgcopage != null and cost < limit) {
-                const next = lmem.Mgetnextpage(g.sweepgcopage.?); // page sweep might destroy the page
+            var done = false;
 
-                const steps = sweepgcopage(L, g.sweepgcopage.?);
-
-                g.sweepgcopage = next;
-                cost += steps * GC_SWEEPPAGESTEPCOST;
-            }
-
-            while (g.sweepgcopage_cage != null and cost < limit) {
-                const next = lmem.Mgetnextpage(g.sweepgcopage_cage.?); // page sweep might destroy the page
-
-                const steps = sweepgcopage(L, g.sweepgcopage_cage.?);
-
-                g.sweepgcopage_cage = next;
-                cost += steps * GC_SWEEPPAGESTEPCOST;
+            while (cost < limit and !done) {
+                if (g.sweepgcopage != null)
+                    cost = sweeppageset(L, &g.sweepgcopage, cost, limit, -1)
+                else if (g.sweepgcopage_cage != null)
+                    cost = sweeppageset(L, &g.sweepgcopage_cage, cost, limit, -1)
+                else if (g.sweeppageset < lstate.TAGGED_PAGESET_SIZE and g.taggedpageset[@intCast(g.sweeppageset)].sweeppage != null)
+                    cost = sweeppageset(L, &g.taggedpageset[@intCast(g.sweeppageset)].sweeppage, cost, limit, g.sweeppageset + lstate.TAGGED_PAGESET_BASE)
+                else if (g.sweeppageset < lstate.TAGGED_PAGESET_SIZE)
+                    g.sweeppageset += 1
+                else
+                    done = true;
             }
 
             // nothing more to sweep?
-            if (g.sweepgcopage == null and g.sweepgcopage_cage == null) {
+            if (done) {
                 // don't forget to visit main thread, it's the only object not allocated in GCO pages
                 std.debug.assert(!isdead(g, @ptrCast(@alignCast(g.mainthread))));
                 makewhite(g, @ptrCast(@alignCast(g.mainthread))); // make it white (for next cycle)

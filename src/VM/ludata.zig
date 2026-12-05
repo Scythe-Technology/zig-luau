@@ -23,8 +23,10 @@ pub inline fn sizeudata(len: usize) usize {
     return @offsetOf(lobject.Udata, "data") + (if (len > 16) ((len + 15) & ~@as(usize, 15)) else len);
 }
 
+const MAXUSIZE = std.math.maxInt(i32) - @sizeOf(lobject.Udata);
+
 pub fn Unewudata(L: *lua.State, s: usize, tag: u8) Errorset.Memory!*lobject.Udata {
-    if (s > std.math.maxInt(i32) - @sizeOf(lobject.Udata))
+    if (s > MAXUSIZE)
         return error.BlockTooBig;
 
     const u = try lmem.Mnewgco(L, lobject.Udata, sizeudata(s), L.activememcat, @backingInt(lua.Type.Userdata));

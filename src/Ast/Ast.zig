@@ -293,7 +293,7 @@ pub const Attr = extern struct {
         Checked = 0,
         Native = 1,
         Deprecated = 2,
-        DebugNoinline = 3,
+        NoInline = 3,
         Unknown = 4,
     };
 

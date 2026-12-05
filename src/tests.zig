@@ -566,9 +566,6 @@ test "threads" {
 }
 
 test "coroutine finalizer runs when closed" {
-    if (comptime !luau.use_zig_backend)
-        return;
-
     const Holder = struct {
         var hits: i32 = 0;
 

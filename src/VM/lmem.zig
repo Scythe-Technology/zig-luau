@@ -10,6 +10,7 @@ const lobject = @import("lobject.zig");
 const lstate = @import("lstate.zig");
 const ldo = @import("ldo.zig");
 const ldebug = @import("ldebug.zig");
+const lgc = @import("lgc.zig");
 
 const Errorset = @import("errorset.zig");
 
@@ -232,12 +233,14 @@ pub const lua_Page = extern struct {
     blockSize: c_int = 0, // block size in bytes, including block header
 
     freeList: ?*anyopaque = null, // next free block in this page; linked with metadata()/freegcolink()
-    freeNext: c_int = 0, // next free block offset in this page
+    freeNext: c_int = 0, // next free block offset in this page, in bytes; when negative, freeList is used instead
     busyBlocks: c_int = 0, // number of blocks allocated out of this page
+
+    flags: c_int = 0,
 
     // provide additional padding based on current object size to provide 16 byte alignment of data
     // later static_assert checks that this requirement is held
-    padding: [if (@sizeOf(*anyopaque) == 8) 8 else 12]u8 = undefined,
+    padding: [if (@sizeOf(*anyopaque) == 8) 4 else 8]u8 = undefined,
 
     data: [1]u8,
 };
@@ -256,12 +259,37 @@ inline fn pagealloc(g: *lstate.global_State, block: ?*lua_Page, oldsize: usize, 
     ));
 }
 
-inline fn freegcopages(g: *lstate.global_State) [*]?*lua_Page {
-    return @ptrCast(@alignCast(&g.freegcopages));
+const GcoPages = struct {
+    freepages: [*]?*lua_Page,
+    allpages: *?*lua_Page,
+};
+
+fn taggedGco(comptime tt: i32) bool {
+    if (tt == @backingInt(lua.Type.Buffer))
+        return true;
+    if (lua.config.VECTOR_DOUBLE and tt == @backingInt(lua.Type.Vector))
+        return true;
+    return false;
 }
 
-inline fn allgcopages(g: *lstate.global_State) *?*lua_Page {
-    return &g.allgcopages;
+fn gcoPageSet(g: *lstate.global_State, comptime tt: i32) GcoPages {
+    if (comptime taggedGco(tt)) {
+        const index: usize = @intCast(tt - lstate.TAGGED_PAGESET_BASE);
+        return .{
+            .freepages = &g.taggedpageset[index].freepages,
+            .allpages = &g.taggedpageset[index].allpages,
+        };
+    }
+    return .{
+        .freepages = &g.freegcopages,
+        .allpages = &g.allgcopages,
+    };
+}
+
+fn pageBlockBase(page: *lua_Page) [*]u8 {
+    if (page.flags == 1)
+        return @as(*[*]u8, @ptrCast(@alignCast(&page.data))).*;
+    return @ptrCast(&page.data);
 }
 
 fn newpage(L: *lua.State, pageset: ?*?*lua_Page, pageSize: usize, blockSize: c_int, blockCount: c_int) Error!*lua_Page {
@@ -290,6 +318,8 @@ fn newpage(L: *lua.State, pageset: ?*?*lua_Page, pageSize: usize, blockSize: c_i
         .freeList = null,
         .freeNext = (blockCount - 1) * blockSize,
         .busyBlocks = 0,
+
+        .flags = 0,
 
         .data = undefined,
     };
@@ -395,27 +425,29 @@ fn newblock(L: *lua.State, sizeClass: u8) Error!*anyopaque {
     return @ptrFromInt(@intFromPtr(block) + kBlockHeader);
 }
 
-inline fn newgcoblock(L: *lua.State, sizeClass: u8) Error!*anyopaque {
-    const g = L.global;
-    const freepages = freegcopages(g);
-    const allpages = allgcopages(g);
+inline fn newgcoblock(L: *lua.State, sizeClass: u8, comptime tt: i32, comptime createpage: bool, comptime fixed_block_size: usize) Error!*anyopaque {
+    const pages = gcoPageSet(L.global, tt);
 
-    const page = g.freegcopages[sizeClass] orelse blk: {
+    const page = pages.freepages[sizeClass] orelse blk: {
         // slow path: no page in the freelist, allocate a new one
-        break :blk try newclasspage(L, freepages, allpages, sizeClass, false);
+        if (comptime !createpage)
+            unreachable;
+        break :blk try newclasspage(L, pages.freepages, pages.allpages, sizeClass, false);
     };
 
     std.debug.assert(page.prev == null);
     std.debug.assert(page.freeList != null or page.freeNext >= 0);
     std.debug.assert(page.blockSize == kSizeClassConfig.sizeOfClass[sizeClass]);
+    std.debug.assert(fixed_block_size == 0 or fixed_block_size == @as(usize, @intCast(page.blockSize)));
+    const blocksize: c_int = if (comptime fixed_block_size != 0) @intCast(fixed_block_size) else page.blockSize;
 
     var block: *anyopaque = undefined;
 
-    if (page.freeNext >= 0) {
+    if (if (comptime fixed_block_size != 0) page.freeList == null else page.freeNext >= 0) {
         block = @ptrFromInt(@intFromPtr(&page.data) + @as(usize, @intCast(page.freeNext)));
         // ASAN_UNPOISON_MEMORY_REGION(...); // TODO: ASAN support
 
-        page.freeNext -= page.blockSize;
+        page.freeNext -= blocksize;
         page.busyBlocks += 1;
     } else {
         block = page.freeList.?;
@@ -427,7 +459,7 @@ inline fn newgcoblock(L: *lua.State, sizeClass: u8) Error!*anyopaque {
 
     // if we allocate the last block out of a page, we need to remove it from free list
     if (page.freeList == null and page.freeNext < 0) {
-        freepages[sizeClass] = page.next;
+        pages.freepages[sizeClass] = page.next;
         if (page.next) |next|
             next.prev = null;
         page.next = null;
@@ -471,24 +503,22 @@ fn freeblock(L: *lua.State, sizeClass: u8, iblock: *anyopaque) void {
         freeclasspage(L, &g.freepages, debugpageset(&g.allpages), page, sizeClass);
 }
 
-inline fn freegcoblock(L: *lua.State, sizeClass: u8, block: *anyopaque, page: *lua_Page) void {
+inline fn freegcoblock(L: *lua.State, sizeClass: u8, block: *anyopaque, page: *lua_Page, comptime tt: i32) void {
     std.debug.assert(page.busyBlocks > 0);
     std.debug.assert(page.blockSize == kSizeClassConfig.sizeOfClass[sizeClass]);
     std.debug.assert(@intFromPtr(block) >= @intFromPtr(&page.data) and @intFromPtr(block) < @intFromPtr(page) + @as(usize, @intCast(page.pageSize)));
 
-    const g = L.global;
-    const freepages = freegcopages(g);
-    const allpages = allgcopages(g);
+    const pages = gcoPageSet(L.global, tt);
 
     // if the page wasn't in the page free list, it should be now since it got a block!
     if (page.freeList == null and page.freeNext < 0) {
         std.debug.assert(page.prev == null);
         std.debug.assert(page.next == null);
 
-        page.next = freepages[sizeClass];
+        page.next = pages.freepages[sizeClass];
         if (page.next) |next|
             next.prev = page;
-        freepages[sizeClass] = page;
+        pages.freepages[sizeClass] = page;
     }
 
     // when separate block metadata is not used, free list link is stored inside the block data itself
@@ -501,7 +531,7 @@ inline fn freegcoblock(L: *lua.State, sizeClass: u8, block: *anyopaque, page: *l
 
     // if it's the last block in the page, we don't need the page
     if (page.busyBlocks == 0)
-        freeclasspage(L, freepages, allpages, page, sizeClass);
+        freeclasspage(L, pages.freepages, pages.allpages, page, sizeClass);
 }
 
 pub fn Mnew_(L: *lua.State, nsize: usize, memcat: u8) Error!*anyopaque {
@@ -536,7 +566,7 @@ pub fn Mnewgco_(L: *lua.State, nsize: usize, memcat: u8, tt: i32, tag: i32) Erro
     var block: *anyopaque = undefined;
 
     if (nclass >= 0) {
-        block = try newgcoblock(L, @intCast(nclass));
+        block = try newgcoblock(L, @intCast(nclass), 0, true, 0);
     } else {
         const page = try newpage(L, &g.allgcopages, @offsetOf(lua_Page, "data") + nsize, @intCast(nsize), 1);
 
@@ -561,6 +591,44 @@ pub inline fn Mnewgco(L: *lua.State, comptime T: type, nsize: usize, memcat: u8,
     return @ptrCast(@alignCast(try Mnewgco_(L, nsize, memcat, tt, 0)));
 }
 
+pub fn Mnewgcotagged_(L: *lua.State, nsize: usize, memcat: u8, comptime tt: i32) Error!*lstate.GCObject {
+    // we need to accommodate space for link for free blocks (freegcolink)
+    std.debug.assert(nsize >= kGCOLinkOffset + @sizeOf(*anyopaque));
+
+    const g = L.global;
+    const pages = gcoPageSet(g, tt);
+
+    const nclass = sizeclass(nsize);
+
+    var block: *anyopaque = undefined;
+
+    if (nclass >= 0) {
+        block = try newgcoblock(L, @intCast(nclass), tt, true, 0);
+    } else {
+        const page = try newpage(L, pages.allpages, @offsetOf(lua_Page, "data") + nsize, @intCast(nsize), 1);
+
+        block = @ptrCast(@alignCast(&page.data));
+        // ASAN_UNPOISON_MEMORY_REGION(...); // TODO: ASAN support
+
+        page.freeNext -= page.blockSize;
+        page.busyBlocks += 1;
+    }
+
+    g.totalbytes += nsize;
+    g.memcatbytes[memcat] += nsize;
+
+    if (g.cb.onallocate) |onallocate| {
+        @branchHint(.unlikely);
+        onallocate(L, block, 0, nsize, memcat, tt, 0);
+    }
+
+    return @ptrCast(@alignCast(block));
+}
+
+pub inline fn Mnewgcotagged(L: *lua.State, comptime T: type, nsize: usize, memcat: u8, comptime tt: i32) !*T {
+    return @ptrCast(@alignCast(try Mnewgcotagged_(L, nsize, memcat, tt)));
+}
+
 fn Mnewgcocaged_(L: *lua.State, nsize: usize, memcat: u8, tt: i32, tag: i32) Error!*lstate.GCObject {
     _ = L;
     _ = nsize;
@@ -570,7 +638,7 @@ fn Mnewgcocaged_(L: *lua.State, nsize: usize, memcat: u8, tt: i32, tag: i32) Err
     @compileError("not implemented");
 }
 
-pub fn Mnewgcofixed_(L: *lua.State, nsize: usize, memcat: u8, tt: i32) Error!*lstate.GCObject {
+pub fn Mnewgcofixed_(L: *lua.State, nsize: usize, memcat: u8, comptime tt: i32) Error!*lstate.GCObject {
     // we need to accommodate space for link for free blocks (freegcolink)
     std.debug.assert(nsize >= kGCOLinkOffset + @sizeOf(*anyopaque));
 
@@ -579,17 +647,10 @@ pub fn Mnewgcofixed_(L: *lua.State, nsize: usize, memcat: u8, tt: i32) Error!*ls
     const nclass = sizeclass(nsize);
     std.debug.assert(nclass >= 0);
 
-    var block: *anyopaque = undefined;
-
-    block = try newgcoblock(L, @intCast(nclass));
+    const block = try newgcoblock(L, @intCast(nclass), tt, true, 0);
 
     g.totalbytes += nsize;
     g.memcatbytes[memcat] += nsize;
-
-    if (g.cb.onallocate) |onallocate| {
-        @branchHint(.unlikely);
-        onallocate(L, block, 0, nsize, memcat, tt, 0);
-    }
 
     return @ptrCast(@alignCast(block));
 }
@@ -628,7 +689,7 @@ pub fn Mfreegco_(L: *lua.State, block: ?*lstate.GCObject, osize: usize, memcat: 
     if (oclass >= 0) {
         block.?.gch.header.tt = @backingInt(lua.Type.Nil);
 
-        freegcoblock(L, @intCast(oclass), @ptrCast(@alignCast(block.?)), page);
+        freegcoblock(L, @intCast(oclass), @ptrCast(@alignCast(block.?)), page, 0);
     } else {
         std.debug.assert(page.busyBlocks == 1);
         std.debug.assert(page.blockSize == osize);
@@ -645,20 +706,42 @@ pub inline fn Mfreegco(L: *lua.State, p: *lstate.GCObject, size: usize, memcat: 
     Mfreegco_(L, p, size, memcat, page);
 }
 
-pub fn Mfreegcofixed_(L: *lua.State, block: ?*lstate.GCObject, osize: usize, memcat: u8, page: *lua_Page) void {
+pub fn Mfreegcofixed_(L: *lua.State, block: *lstate.GCObject, size: usize, memcat: u8, page: *lua_Page, comptime tt: i32) void {
     const g = L.global;
+
+    const oclass = sizeclass(size);
+    std.debug.assert(oclass >= 0);
+
+    block.gch.header.tt = @backingInt(lua.Type.Nil);
+
+    freegcoblock(L, @intCast(oclass), @ptrCast(@alignCast(block)), page, tt);
+
+    g.totalbytes -= size;
+    g.memcatbytes[memcat] -= size;
+}
+
+pub fn Mfreegcotagged_(L: *lua.State, block: ?*lstate.GCObject, osize: usize, memcat: u8, page: *lua_Page, comptime tt: i32) void {
+    const g = L.global;
+    std.debug.assert((osize == 0) == (block == null));
 
     if (g.cb.onfree) |onfree| {
         @branchHint(.unlikely);
         onfree(L, @ptrCast(@alignCast(block)));
     }
 
-    const oclass = sizeclass(osize);
-    std.debug.assert(oclass >= 0);
+    const oclass = sizeclass(@intCast(page.blockSize));
 
-    block.?.gch.header.tt = @backingInt(lua.Type.Nil);
+    if (oclass >= 0) {
+        block.?.gch.header.tt = @backingInt(lua.Type.Nil);
 
-    freegcoblock(L, @intCast(oclass), @ptrCast(@alignCast(block.?)), page);
+        freegcoblock(L, @intCast(oclass), @ptrCast(@alignCast(block.?)), page, tt);
+    } else {
+        std.debug.assert(page.busyBlocks == 1);
+        std.debug.assert(page.blockSize == osize);
+        std.debug.assert(@intFromPtr(block.?) == @intFromPtr(&page.data));
+
+        freepage(L, gcoPageSet(g, tt).allpages, page);
+    }
 
     g.totalbytes -= osize;
     g.memcatbytes[memcat] -= osize;
@@ -742,7 +825,7 @@ pub fn Mgetpagewalkinfo(page: *lua_Page, start: *[*]u8, end: *[*]u8, busyBlocks:
 
     std.debug.assert(page.freeNext >= -page.blockSize and page.freeNext <= (blockCount - 1) * page.blockSize);
 
-    const data = @as([*]u8, @ptrCast(@alignCast(&page.data))); // silences ubsan when indexing page->data
+    const data = pageBlockBase(page);
 
     start.* = data[@intCast(page.freeNext + page.blockSize)..];
     end.* = data[@intCast(blockCount * page.blockSize)..];
@@ -822,4 +905,128 @@ pub fn Mvisitgco(
             curr = next;
         }
     }
+
+    for (&g.taggedpageset) |*pageset| {
+        var curr: ?*lua_Page = pageset.allpages;
+        while (curr) |page| {
+            const next = page.listnext; // block visit might destroy the page
+
+            Mvisitpage(page, T, context, visitor);
+
+            curr = next;
+        }
+    }
+}
+
+fn initvector(L: *lua.State, v: *lobject.Vector, x: lua.config.VECTOR_TYPE, y: lua.config.VECTOR_TYPE, z: lua.config.VECTOR_TYPE, w: ?lua.config.VECTOR_TYPE) *lobject.Vector {
+    lgc.Cinit(L, v.obj2gco(), @intCast(@backingInt(lua.Type.Vector)));
+    v.header.memcat = 0;
+    v.v[0] = x;
+    v.v[1] = y;
+    v.v[2] = z;
+    if (comptime lua.config.VECTOR_SIZE == 4)
+        v.v[3] = w orelse 0;
+    return v;
+}
+
+fn newvectorslow(L: *lua.State, x: lua.config.VECTOR_TYPE, y: lua.config.VECTOR_TYPE, z: lua.config.VECTOR_TYPE, w: ?lua.config.VECTOR_TYPE) Error!*lstate.GCObject {
+    const v = try Mnewgcofixed_(L, @sizeOf(lobject.Vector), 0, @backingInt(lua.Type.Vector));
+    return initvector(L, @ptrCast(@alignCast(v)), x, y, z, w).obj2gco();
+}
+
+pub fn Mnewvector(L: *lua.State, x: lua.config.VECTOR_TYPE, y: lua.config.VECTOR_TYPE, z: lua.config.VECTOR_TYPE, w: ?lua.config.VECTOR_TYPE) Error!*lstate.GCObject {
+    const nclass: u8 = if (lua.config.VECTOR_SIZE == 3) 3 else 4; // Precomputed size class value for 32 and 48 size pages
+    std.debug.assert(@as(i8, @intCast(nclass)) == sizeclass(@sizeOf(lobject.Vector)));
+    const g = L.global;
+    const pages = gcoPageSet(g, @backingInt(lua.Type.Vector));
+
+    if (pages.freepages[nclass] == null)
+        return newvectorslow(L, x, y, z, w);
+
+    const block = try newgcoblock(L, nclass, @backingInt(lua.Type.Vector), false, @sizeOf(lobject.Vector));
+
+    g.totalbytes += @sizeOf(lobject.Vector);
+    g.memcatbytes[0] += @sizeOf(lobject.Vector);
+
+    return initvector(L, @ptrCast(@alignCast(block)), x, y, z, w).obj2gco();
+}
+
+pub fn Mfreevector(L: *lua.State, v: *lobject.Vector, page: *lua_Page) void {
+    Mfreegcofixed_(L, v.obj2gco(), @sizeOf(lobject.Vector), 0, page, @backingInt(lua.Type.Vector));
+}
+
+fn sweepvectorpageimpl(L: *lua.State, page: *lua_Page, deadmask: u8, newwhite: u8, comptime checkholes: bool) usize {
+    var start: [*]u8 = undefined;
+    var end: [*]u8 = undefined;
+    var busy_blocks: c_int = 0;
+    var block_size: c_int = 0;
+    Mgetpagewalkinfo(page, &start, &end, &busy_blocks, &block_size);
+
+    var free_list = page.freeList;
+    var freed: c_int = 0;
+
+    var pos: [*]u8 = start;
+    while (pos != end) : (pos += @as(usize, @intCast(block_size))) {
+        const gco: *lstate.GCObject = @ptrCast(@alignCast(pos));
+
+        // skip memory blocks that are already freed
+        if (comptime checkholes) {
+            if (gco.gch.header.tt == @backingInt(lua.Type.Nil))
+                continue;
+        }
+
+        // is the object alive?
+        if (((gco.gch.header.marked ^ lgc.WHITEBITS) & deadmask) != 0) {
+            // make it white (for next cycle)
+            gco.gch.header.marked = (gco.gch.header.marked & lgc.maskmarks) | newwhite;
+        } else {
+            gco.gch.header.tt = @backingInt(lua.Type.Nil);
+            freegcolink(gco).* = free_list;
+            free_list = gco;
+
+            freed += 1;
+            if (freed == busy_blocks)
+                break;
+        }
+    }
+
+    const g = L.global;
+    g.memcatbytes[0] -= @as(usize, @intCast(freed)) * @as(usize, @intCast(block_size));
+    g.totalbytes -= @as(usize, @intCast(freed)) * @as(usize, @intCast(block_size));
+
+    if (freed != 0) {
+        const oclass_i = sizeclass(@intCast(block_size));
+        std.debug.assert(oclass_i >= 0);
+        const oclass: u8 = @intCast(oclass_i);
+        const pages = gcoPageSet(g, @backingInt(lua.Type.Vector));
+
+        if (freed == busy_blocks) {
+            freeclasspage(L, pages.freepages, pages.allpages, page, oclass);
+        } else {
+            if (page.freeList == null and page.freeNext < 0) {
+                std.debug.assert(page.prev == null);
+                std.debug.assert(page.next == null);
+
+                page.next = pages.freepages[oclass];
+                if (page.next) |next|
+                    next.prev = page;
+                pages.freepages[oclass] = page;
+            }
+
+            page.freeList = free_list;
+            page.busyBlocks = busy_blocks - freed;
+        }
+    }
+
+    return @divTrunc(@intFromPtr(end) - @intFromPtr(start), @as(usize, @intCast(block_size)));
+}
+
+pub fn Msweepvectorpage(L: *lua.State, page: *lua_Page, deadmask: u8, newwhite: u8) usize {
+    const block_size: c_int = @sizeOf(lobject.Vector);
+    const block_count = @divTrunc(page.pageSize - @as(c_int, @intCast(@offsetOf(lua_Page, "data"))), block_size);
+    const allocated = block_count - @divTrunc(page.freeNext + block_size, block_size);
+
+    if (page.busyBlocks == allocated)
+        return sweepvectorpageimpl(L, page, deadmask, newwhite, false);
+    return sweepvectorpageimpl(L, page, deadmask, newwhite, true);
 }

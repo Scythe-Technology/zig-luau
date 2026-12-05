@@ -21,7 +21,7 @@ pub fn Bnewbuffer(L: *lua.State, s: usize) Errorset.Memory!*lobject.Buffer {
     if (s > MAX_BUFFER_SIZE)
         return error.BlockTooBig;
 
-    const b = try lmem.Mnewgco(L, lobject.Buffer, sizebuffer(s), L.activememcat, @backingInt(lua.Type.Buffer));
+    const b = try lmem.Mnewgcotagged(L, lobject.Buffer, sizebuffer(s), L.activememcat, @backingInt(lua.Type.Buffer));
     lgc.Cinit(L, @ptrCast(@alignCast(b)), @backingInt(lua.Type.Buffer));
     b.len = @intCast(s);
     @memset(@as([*]u8, @ptrCast(@alignCast(&b.data)))[0..s], 0);
@@ -29,5 +29,5 @@ pub fn Bnewbuffer(L: *lua.State, s: usize) Errorset.Memory!*lobject.Buffer {
 }
 
 pub fn Bfreebuffer(L: *lua.State, b: *lobject.Buffer, page: *lmem.lua_Page) void {
-    lmem.Mfreegco(L, b.obj2gco(), sizebuffer(b.len), b.header.memcat, page);
+    lmem.Mfreegcotagged_(L, b.obj2gco(), sizebuffer(b.len), b.header.memcat, page, @backingInt(lua.Type.Buffer));
 }

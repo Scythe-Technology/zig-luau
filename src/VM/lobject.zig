@@ -6,7 +6,7 @@ const Bytecode = @import("../Common/Bytecode.zig");
 const lgc = @import("lgc.zig");
 const lua = @import("lua.zig");
 const lstate = @import("lstate.zig");
-const lvector = @import("lvector.zig");
+const lmem = @import("lmem.zig");
 const lcommon = @import("lcommon.zig");
 const lnumutils = @import("lnumutils.zig");
 
@@ -188,8 +188,9 @@ pub const TValue = extern struct {
         w: ?lua.config.VECTOR_TYPE,
     ) if (lua.config.VECTOR_DOUBLE) Errorset.Table!void else void {
         if (comptime lua.config.VECTOR_DOUBLE) {
-            const i_vec = try lvector.Vecnewvector(L, x, y, z, w);
+            const i_vec = try lmem.Mnewvector(L, x, y, z, w);
             obj.value.gc = i_vec;
+            obj.settype(.Vector);
             obj.checkliveness(L.global);
         } else {
             const i_v: [*]f32 = @ptrCast(&obj.value.v);
