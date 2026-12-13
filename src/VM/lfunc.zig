@@ -16,7 +16,11 @@ pub inline fn sizeLclosure(n: u8) usize {
     return @offsetOf(lobject.Closure, "d") + @offsetOf(lobject.Closure.ValueUnion.L, "uprefs") + (@sizeOf(lobject.TValue) * @as(usize, @intCast(n)));
 }
 pub inline fn getproto(cl: *lobject.Closure) ?*lobject.Proto {
-    return if (cl.isC) null else cl.d.l.p;
+    if (cl.isC != 0)
+        return null;
+    if (cl.d.l.p.optimized != null)
+        return luaF_promoteproto(cl);
+    return cl.d.l.p;
 }
 
 pub fn Fnewproto(L: *lua.State) !*lobject.Proto {
