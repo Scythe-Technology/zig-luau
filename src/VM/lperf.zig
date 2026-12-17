@@ -1,9 +1,14 @@
-const c = @import("c");
+const c = @import("api.zig").c_api;
+const build_config = @import("config");
 
 const lua = @import("lua.zig");
 
-extern "c" fn lua_clock() f64;
+const LuauClock = struct {
+    extern "c" fn lua_clock() f64;
+};
 
 pub fn clock() f64 {
-    return lua_clock();
+    if (comptime build_config.external_api)
+        return c.lua_clock();
+    return LuauClock.lua_clock();
 }

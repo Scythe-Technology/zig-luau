@@ -133,8 +133,14 @@ pub fn Zpushvalue(L: *lua.State, value: anytype) !void {
             if (info.len != lua.config.VECTOR_SIZE)
                 @compileError("Vector size mismatch");
             switch (info.len) {
-                3 => L.pushvector(value[0], value[1], value[2]),
-                4 => L.pushvector(value[0], value[1], value[2], value[3]),
+                3 => if (comptime lua.config.VECTOR_DOUBLE)
+                    try L.pushvector(value[0], value[1], value[2])
+                else
+                    L.pushvector(value[0], value[1], value[2]),
+                4 => if (comptime lua.config.VECTOR_DOUBLE)
+                    try L.pushvector(value[0], value[1], value[2], value[3])
+                else
+                    L.pushvector(value[0], value[1], value[2], value[3]),
                 else => @compileError("Unsupported vector size"),
             }
         },
@@ -381,19 +387,15 @@ pub fn Zcheckvalue(L: *lua.State, comptime T: type, narg: i32, comptime msg: ?[]
                 const getfn = if (int.signedness == .signed) lapi.tointeger else lapi.tounsigned;
                 return getfn(L, narg) orelse unreachable;
             } else if (int.bits <= 64) {
-                const obj = lapi.Atoobject(L, narg) orelse return tag_error(L, narg, .Number, msg);
-                switch (obj.typeOf()) {
-                    .Number => {
-                        const n = obj.nvalue();
-                        if (floatToExactInt(T, n)) |v|
-                            return v;
-                        var got_buf: [std.fmt.float.bufferSize(.decimal, f64)]u8 = undefined;
-                        const got = printNum(&got_buf, n);
-                        const bounds = exactFloatBounds(T);
-                        return intRangeError(L, narg, msg, bounds.min, bounds.max, got);
-                    },
-                    else => return tag_error(L, narg, .Number, msg),
-                }
+                if (L.typeOf(narg) != .Number)
+                    return tag_error(L, narg, .Number, msg);
+                const n = L.tonumber(narg) orelse unreachable;
+                if (floatToExactInt(T, n)) |v|
+                    return v;
+                var got_buf: [std.fmt.float.bufferSize(.decimal, f64)]u8 = undefined;
+                const got = printNum(&got_buf, n);
+                const bounds = exactFloatBounds(T);
+                return intRangeError(L, narg, msg, bounds.min, bounds.max, got);
             } else @compileError("integer size too large, try converting to a smaller integer type");
         },
         .float => |float| {
@@ -422,15 +424,14 @@ pub fn Zcheckvalue(L: *lua.State, comptime T: type, narg: i32, comptime msg: ?[]
                             return L.tostring(narg) orelse unreachable;
                         } else @compileError("Unsupported pointer sentinel [:?]" ++ @typeName(pointer.child));
                     } else {
-                        const o = lapi.index2addr(L, narg);
                         if (pointer.attrs.@"const")
-                            switch (o.tt) {
-                                @backingInt(lua.Type.String) => return o.tsvalue().toSlice(),
-                                @backingInt(lua.Type.Buffer) => return o.bufvalue().toSlice(),
+                            switch (L.typeOf(narg)) {
+                                .String => return L.tolstring(narg) orelse unreachable,
+                                .Buffer => return L.tobuffer(narg) orelse unreachable,
                                 else => return tag_error(L, narg, .String, msg),
                             }
-                        else switch (o.tt) {
-                            @backingInt(lua.Type.Buffer) => return o.bufvalue().toSlice(),
+                        else switch (L.typeOf(narg)) {
+                            .Buffer => return L.tobuffer(narg) orelse unreachable,
                             else => return tag_error(L, narg, .Buffer, msg),
                         }
                     }

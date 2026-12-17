@@ -1,4 +1,4 @@
-const c = @import("c");
+const c = @import("api.zig").c_api;
 const std = @import("std");
 
 const build_config = @import("config");
@@ -418,10 +418,14 @@ pub const lua_State = extern struct {
     userdata: ?*anyopaque,
 
     pub inline fn registry(L: *lua_State) *lobject.TValue {
+        if (comptime build_config.external_api)
+            @compileError("lua_State.registry is not available in external_api mode");
         return &L.global.registry;
     }
 
     pub inline fn curr_func(L: *lua_State) *lobject.Closure {
+        if (comptime build_config.external_api)
+            @compileError("lua_State.curr_func is not available in external_api mode");
         return L.ci.?[0].func[0].clvalue();
     }
 
@@ -1012,6 +1016,7 @@ pub fn newstate(allocator: lua.Alloc, ud: ?*anyopaque) Errorset.Table!*lua_State
 }
 
 test "global state size" {
+    if (comptime build_config.external_api) return;
     const Sizes = struct {
         extern "c" const global_State_size: usize;
         extern "c" const ExecutionCallbacks_size: usize;

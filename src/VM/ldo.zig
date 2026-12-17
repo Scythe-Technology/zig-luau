@@ -1,5 +1,7 @@
-const c = @import("c");
+const c = @import("api.zig").c_api;
 const std = @import("std");
+
+const build_config = @import("config");
 
 const lmem = @import("lmem.zig");
 const lstate = @import("lstate.zig");
@@ -12,12 +14,16 @@ const lobject = @import("lobject.zig");
 
 const Errorset = @import("errorset.zig");
 
-extern "c" fn zig_luau_luaD_throw(L: *lua.State, errcode: i32) noreturn;
+const ThrowImpl = struct {
+    extern "c" fn zig_luau_luaD_throw(L: *lua.State, errcode: i32) noreturn;
+};
 
 pub const MAX_STACK_SIZE = (1024 / @sizeOf(lobject.TValue)) * 1024 * 1024;
 
 pub inline fn throw(L: *lua.State, errcode: lua.Status) noreturn {
-    zig_luau_luaD_throw(L, @backingInt(errcode));
+    if (comptime build_config.external_api)
+        @compileError("ldo.throw is not available in external_api mode");
+    ThrowImpl.zig_luau_luaD_throw(L, @backingInt(errcode));
 }
 
 pub inline fn getgrownstacksize(L: *lua.State, n: usize) usize {
@@ -211,20 +217,31 @@ pub inline fn resumeerror(L: *lua.State, from: ?*lua.State) lua.Status {
 }
 
 pub fn yield(L: *lua.State, nresults: u32) !i32 {
+    if (comptime !build_config.use_zig_backend) {
+        return c.lua_yield(@ptrCast(L), @intCast(nresults));
+    }
+    lapi.api_check(L, nresults <= L.top - L.base);
+
     if (L.nCcalls > L.baseCcalls)
         try ldebug.GrunerrorL(L, "attempt to yield across metamethod/C-call boundary", .{});
-    L.base = L.top - nresults;
+    L.base = L.top - nresults; // protect stack slots below
     L.curr_status = @backingInt(lua.Status.Yield);
     return -1;
 }
 
 pub fn @"break"(L: *lua.State) !i32 {
+    if (comptime !build_config.use_zig_backend) {
+        return c.lua_break(@ptrCast(L));
+    }
     if (L.nCcalls > L.baseCcalls)
-        try ldebug.GrunerrorL(L, "attempt to yield across metamethod/C-call boundary", .{});
+        try ldebug.GrunerrorL(L, "attempt to break across metamethod/C-call boundary", .{});
     L.curr_status = @backingInt(lua.Status.Break);
     return -1;
 }
 
 pub fn isyieldable(L: *lua.State) bool {
+    if (comptime !build_config.use_zig_backend) {
+        return c.lua_isyieldable(@ptrCast(L)) != 0;
+    }
     return L.nCcalls <= L.baseCcalls;
 }

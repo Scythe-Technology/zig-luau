@@ -1,5 +1,7 @@
-const c = @import("c");
+const c = @import("api.zig").c_api;
 const std = @import("std");
+
+const build_config = @import("config");
 
 const lua = @import("lua.zig");
 const ltm = @import("ltm.zig");
@@ -21,6 +23,17 @@ pub fn OptionalValue(comptime T: type, L: *lua.State, check: anytype, narg: i32,
 }
 
 pub fn currfuncname(L: *lua.State) ?[:0]const u8 {
+    if (comptime !build_config.use_zig_backend) {
+        var ar: lua.Debug = .{ .ssbuf = undefined };
+        if (L.getinfo(0, "n", &ar)) {
+            if (ar.name) |name| {
+                if (std.mem.eql(u8, name, "__namecall"))
+                    return L.namecallatom(null);
+                return name;
+            }
+        }
+        return null;
+    }
     const cl: ?*lobject.Closure = if (@intFromPtr(L.ci) > @intFromPtr(L.base_ci))
         L.curr_func()
     else
@@ -39,6 +52,9 @@ pub fn currfuncname(L: *lua.State) ?[:0]const u8 {
 }
 
 pub inline fn LargerrorL(L: *lua.State, narg: i32, extramsg: [:0]const u8) Errorset.Table!noreturn {
+    if (comptime !build_config.use_zig_backend) {
+        c.luaL_argerrorL(@ptrCast(L), narg, extramsg.ptr);
+    }
     const fname = currfuncname(L);
 
     if (fname) |name|

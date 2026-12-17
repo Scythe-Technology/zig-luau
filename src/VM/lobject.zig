@@ -1,6 +1,8 @@
 const c = @import("c");
 const std = @import("std");
 
+const build_config = @import("config");
+
 const Bytecode = @import("../Common/Bytecode.zig");
 
 const lgc = @import("lgc.zig");
@@ -922,8 +924,12 @@ pub inline fn getmetacache(t: *const LuaTable, event: u32) *TValue {
     return @ptrFromInt(@intFromPtr(t.array.?) - (@as(usize, 1) + event) * @sizeOf(TValue));
 }
 
-extern "c" const luaO_nilobject_: TValue;
-pub const Onilobject = &luaO_nilobject_;
+pub const Onilobject = if (build_config.external_api)
+    @compileError("lobject.Onilobject is not available in external_api mode")
+else
+    &struct {
+        extern "c" const luaO_nilobject_: TValue;
+    }.luaO_nilobject_;
 
 pub inline fn ceillog2(x: u32) i32 {
     return Olog2(x - 1) + 1;
@@ -999,6 +1005,7 @@ pub inline fn Opushfstring(L: *lua.State, comptime fmt: []const u8, args: anytyp
 // }
 
 test "size match" {
+    if (comptime build_config.external_api) return;
     const Sizes = struct {
         extern "c" const GCObject_size: u8;
         extern "c" const GCheader_size: u8;

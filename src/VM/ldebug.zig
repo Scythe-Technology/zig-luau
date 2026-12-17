@@ -1,4 +1,4 @@
-const c = @import("c");
+const c = @import("api.zig").c_api;
 const std = @import("std");
 
 const build_config = @import("config");
@@ -49,6 +49,9 @@ pub inline fn setlocal(L: *lua.State, level: i32, n: i32) ?[:0]const u8 {
 }
 
 pub inline fn stackdepth(L: *lua.State) usize {
+    if (comptime !build_config.use_zig_backend) {
+        return @intCast(c.lua_stackdepth(@ptrCast(L)));
+    }
     return L.ci.? - L.base_ci.?;
 }
 
@@ -91,6 +94,8 @@ pub fn Ggetline(p: *lobject.Proto, pc: usize) i32 {
 }
 
 pub fn Gisnative(L: *lua.State, level: usize) bool {
+    if (comptime build_config.external_api)
+        @compileError("ldebug.Gisnative is not available in external_api mode");
     if (level >= L.ci.?[0].sub(@ptrCast(L.base_ci.?)))
         return false;
     const ci = L.ci.? - level;

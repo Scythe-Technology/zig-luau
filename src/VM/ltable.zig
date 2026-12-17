@@ -1,6 +1,8 @@
 const c = @import("c");
 const std = @import("std");
 
+const build_config = @import("config");
+
 const lua = @import("lua.zig");
 const lobject = @import("lobject.zig");
 
@@ -33,8 +35,12 @@ const LUA_VECTOR_SIZE = lua.config.VECTOR_SIZE;
 //     .val = .{ .extra = undefined, .tt = @intFromEnum(lua.Type.Nil), .value = undefined },
 //     .key = .{ .extra = undefined, .pi = .{ .tt = @intFromEnum(lua.Type.Nil), .next = 0 }, .value = undefined },
 // };
-extern "c" const luaH_dummynode: LuaNode;
-pub const dummynode = &luaH_dummynode;
+pub const dummynode = if (build_config.external_api)
+    @compileError("ltable.dummynode is not available in external_api mode")
+else
+    &struct {
+        extern "c" const luaH_dummynode: LuaNode;
+    }.luaH_dummynode;
 
 pub inline fn invalidateTMcache(t: *LuaTable) void {
     t.tmcache = 0;

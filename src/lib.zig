@@ -3,7 +3,7 @@ const builtin = @import("builtin");
 
 const build_config = @import("config");
 
-pub const codegen = @import("CodeGen/lcodegen.zig");
+pub const codegen = if (build_config.buildCodeGen) @import("CodeGen/lcodegen.zig") else void;
 
 pub const Analysis = if (build_config.buildAnalysis) struct {
     pub const Frontend = @import("Analysis/Frontend.zig");
@@ -59,6 +59,7 @@ pub const Compiler = if (build_config.buildCompiler) struct {
 } else void;
 
 pub const VM = if (build_config.buildVM) struct {
+    pub const api = @import("VM/api.zig");
     pub const lua = @import("VM/lua.zig");
     pub const ldo = @import("VM/ldo.zig");
     pub const lgc = @import("VM/lgc.zig");
@@ -99,12 +100,16 @@ pub const VM = if (build_config.buildVM) struct {
     // extra
     pub const Errorset = @import("VM/errorset.zig");
     test {
-        inline for (@typeInfo(@This()).@"struct".decl_names) |decl_name|
-            std.testing.refAllDecls(@field(@This(), decl_name));
+        if (comptime build_config.external_api) {
+            std.testing.refAllDecls(api);
+        } else {
+            inline for (@typeInfo(@This()).@"struct".decl_names) |decl_name|
+                std.testing.refAllDecls(@field(@This(), decl_name));
+        }
     }
 } else void;
 
-pub const cpp_std = @import("cpp_std.zig");
+pub const cpp_std = if (!build_config.external_api or build_config.buildAst or build_config.buildAnalysis) @import("cpp_std.zig") else void;
 
 test {
     _ = Analysis;
@@ -122,14 +127,18 @@ test {
 pub const LUAU_VERSION = VM.lua.config.LUAU_VERSION;
 pub const VECTOR_SIZE = VM.lua.config.VECTOR_SIZE;
 pub const use_zig_backend = build_config.use_zig_backend;
+pub const external_api = build_config.external_api;
 
 pub const State = VM.lua.State;
+pub const Api = VM.api.LuauApi;
+pub const bindApi = VM.api.bind;
+pub const hostApi = VM.api.hostTable;
 
 //
 // Compiler
 //
-pub const compile = Compiler.luacode.compile;
-pub const CompileOptions = Compiler.Compiler.CompileOptions;
+pub const compile = if (build_config.buildCompiler) Compiler.luacode.compile else void;
+pub const CompileOptions = if (build_config.buildCompiler) Compiler.Compiler.CompileOptions else void;
 
 const c_FlagGroup = extern struct {
     names: [*c][*c]const u8,
@@ -170,28 +179,38 @@ fn FValue(comptime T: type) type {
     };
 }
 
-/// This function is defined in luau.cpp and must be called to define the assertion printer
-extern "c" fn zig_registerAssertionHandler() void;
+const HostBridge = struct {
+    /// This function is defined in luau.cpp and must be called to define the assertion printer
+    extern "c" fn zig_registerAssertionHandler() void;
 
-extern "c" fn zig_luau_getFValueList_bool() *FValue(bool);
-extern "c" fn zig_luau_getFValueList_int() *FValue(c_int);
+    extern "c" fn zig_luau_getFValueList_bool() *FValue(bool);
+    extern "c" fn zig_luau_getFValueList_int() *FValue(c_int);
+};
 
 // NCG Workarounds - Minimal Debug Support for NCG
-/// Luau.CodeGen mock __register_frame for a workaround Luau NCG
-export fn __register_frame(frame: *const u8) void {
-    _ = frame;
-}
-/// Luau.CodeGen mock __deregister_frame for a workaround Luau NCG
-export fn __deregister_frame(frame: *const u8) void {
-    _ = frame;
+comptime {
+    if (!build_config.external_api) {
+        const NCGWorkaround = struct {
+            /// Luau.CodeGen mock __register_frame for a workaround Luau NCG
+            export fn __register_frame(frame: *const u8) void {
+                _ = frame;
+            }
+            /// Luau.CodeGen mock __deregister_frame for a workaround Luau NCG
+            export fn __deregister_frame(frame: *const u8) void {
+                _ = frame;
+            }
+        };
+        _ = &NCGWorkaround.__register_frame;
+        _ = &NCGWorkaround.__deregister_frame;
+    }
 }
 
-pub const FFlags = struct {
+pub const FFlags = if (!build_config.external_api) struct {
     pub fn Get(comptime T: type) *FValue(if (T == i32) c_int else T) {
         if (T == bool)
-            return zig_luau_getFValueList_bool()
+            return HostBridge.zig_luau_getFValueList_bool()
         else if (T == c_int or T == i32)
-            return zig_luau_getFValueList_int()
+            return HostBridge.zig_luau_getFValueList_int()
         else
             @compileError("Unsupported type");
     }
@@ -215,7 +234,7 @@ pub const FFlags = struct {
         }
         return null;
     }
-};
+} else void;
 
 pub const Metamethods = struct {
     pub const index = "__index";
@@ -308,13 +327,15 @@ pub fn getallocator(luau: *VM.lua.State) std.mem.Allocator {
 }
 
 /// Initialize a Luau state with the given allocator
-pub fn init(allocator_ptr: *const std.mem.Allocator) !*VM.lua.State {
-    zig_registerAssertionHandler();
-    return try VM.lstate.newstate(alloc, @constCast(allocator_ptr));
-}
+pub const init = if (!build_config.external_api) struct {
+    fn init(allocator_ptr: *const std.mem.Allocator) !*VM.lua.State {
+        HostBridge.zig_registerAssertionHandler();
+        return try VM.lstate.newstate(alloc, @constCast(allocator_ptr));
+    }
+}.init else void;
 
 comptime {
-    if (builtin.target.cpu.arch.isWasm() and build_config.wasm_cxa_exceptions) {
+    if (!build_config.external_api and builtin.target.cpu.arch.isWasm() and build_config.wasm_cxa_exceptions) {
         _ = struct {
             var exception_buf: [4096]u8 = undefined;
             var exception_fba = std.heap.FixedBufferAllocator.init(exception_buf[0..]);

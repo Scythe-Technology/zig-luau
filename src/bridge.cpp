@@ -1,8 +1,10 @@
 #include <bridge.h>
 
 #include "Luau/Common.h"
+#ifndef ZIG_LUAU_EXTERNAL_API
 #include "ldo.h"
 #include "lclass.h"
+#endif
 
 #include <cstdio>
 #include <cstdlib>
@@ -45,10 +47,12 @@ ZIG_EXPORT Luau::FValue<int>* zig_luau_getFValueList_int()
     return Luau::FValue<int>::list;
 }
 
+#ifndef ZIG_LUAU_EXTERNAL_API
 ZIG_EXPORT l_noret zig_luau_luaD_throw(lua_State *L, int errcode)
 {
     luaD_throw(L, errcode);
 }
+#endif
 
 #if defined(__wasm__)
 
@@ -94,7 +98,9 @@ ZIG_EXPORT void zig_luau_catch_impl(TryCatchContext *context, const std::excepti
 
 #endif
 
+#ifndef ZIG_LUAU_EXTERNAL_API
 ZIG_EXPORT int ZIG_FN(luaR_constructobject)(lua_State *L)
 {
     return luaR_constructobject(L);
 }
+#endif

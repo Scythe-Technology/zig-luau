@@ -25,22 +25,28 @@ pub fn build(b: *Build) !void {
 
     const luau_dep = b.dependency("luau", .{});
 
-    const build_Ast = b.option(bool, "Ast", "Build Luau Ast") orelse true;
-    const build_CodeGen = b.option(bool, "CodeGen", "Build Luau CodeGen") orelse switch (target.result.cpu.arch) {
+    const external_api = b.option(
+        bool,
+        "external_api",
+        "Build zig-luau as an external API client (disabled C++ VM linkage)",
+    ) orelse false;
+
+    const build_CodeGen = (b.option(bool, "CodeGen", "Build Luau CodeGen") orelse switch (target.result.cpu.arch) {
         .x86_64, .aarch64 => true,
         else => false,
-    };
-    const build_Analysis = b.option(bool, "Analysis", "Build Luau Analysis") orelse switch (target.result.cpu.arch) {
+    }) and !external_api;
+    const build_Analysis = b.option(bool, "Analysis", "Build Luau Analysis") orelse if (external_api) false else switch (target.result.cpu.arch) {
         .wasm32, .wasm64 => false,
         .powerpc64, .powerpc64le => false,
         .loongarch64 => false,
         else => true,
     };
-    const build_Compiler = b.option(bool, "Compiler", "Build Luau Compiler") orelse true;
-    const build_VM = b.option(bool, "VM", "Build Luau VM") orelse true;
-    const build_Inliner = b.option(bool, "Inliner", "Build Luau Inliner") orelse true;
+    const build_Compiler = (b.option(bool, "Compiler", "Build Luau Compiler") orelse true) and !external_api;
+    const build_Ast = b.option(bool, "Ast", "Build Luau Ast") orelse (!external_api or build_Analysis);
+    const build_VM = (b.option(bool, "VM", "Build Luau VM") orelse true) or external_api;
+    const build_Inliner = (b.option(bool, "Inliner", "Build Luau Inliner") orelse true) and !external_api;
 
-    const use_zig_backend = b.option(bool, "use_zig_backend", "Build Luau with zig written backend") orelse true;
+    const use_zig_backend = (b.option(bool, "use_zig_backend", "Build Luau with zig written backend") orelse true) and !external_api;
     const use_4_vector = b.option(bool, "use_4_vector", "Build Luau to use 4-vectors instead of the default 3-vector.") orelse false;
     const use_double_vector = b.option(bool, "use_double_vector", "Build Luau to use double/f64 vectors instead of the default float/f32.") orelse false;
 
@@ -63,6 +69,7 @@ pub fn build(b: *Build) !void {
     config.addOption(bool, "use_4_vector", use_4_vector);
     config.addOption(bool, "use_double_vector", use_double_vector);
     config.addOption(bool, "use_zig_backend", use_zig_backend);
+    config.addOption(bool, "external_api", external_api);
     config.addOption(u8, "hard_mem_tests", hard_mem_tests);
     config.addOption(bool, "hard_stack_tests", hard_stack_tests);
     config.addOption(bool, "wasm_cxa_exceptions", wasm_cxa_exceptions);
@@ -81,55 +88,31 @@ pub fn build(b: *Build) !void {
         .target = target,
         .optimize = optimize,
     });
-    headers.addIncludePath(luau_dep.path("Compiler/include"));
     headers.addIncludePath(luau_dep.path("VM/include"));
-    switch (target.result.cpu.arch) {
-        .x86_64, .aarch64 => headers.addIncludePath(luau_dep.path("CodeGen/include")),
-        else => {},
+    if (external_api) {
+        headers.defineCMacro("ZIG_LUAU_VM_ONLY", "1");
+    } else {
+        headers.addIncludePath(luau_dep.path("Compiler/include"));
+        switch (target.result.cpu.arch) {
+            .x86_64, .aarch64 => headers.addIncludePath(luau_dep.path("CodeGen/include")),
+            else => {},
+        }
     }
 
+    if (use_4_vector)
+        headers.defineCMacro("LUA_VECTOR_SIZE", "4");
     if (use_double_vector)
         headers.defineCMacro("LUA_VECTOR_DOUBLE", "1");
 
     const c_module = headers.createModule();
 
-    var FLAGS: std.ArrayList([]const u8) = .empty;
-
-    try FLAGS.append(b.allocator, "-DLUA_USE_LONGJMP=" ++ if (use_longjmp) "1" else "0");
-    try FLAGS.append(b.allocator, "-DLUA_API=extern\"C\"");
-    try FLAGS.append(b.allocator, "-DLUACODE_API=extern\"C\"");
-    try FLAGS.append(b.allocator, "-DLUACODEGEN_API=extern\"C\"");
-    try FLAGS.append(b.allocator, "-DLUAJITINLINER_API=extern\"C\"");
-    if (hard_mem_tests > 0)
-        try FLAGS.append(b.allocator, b.fmt("-DHARDMEMTESTS={d}", .{hard_mem_tests}));
-    if (hard_stack_tests)
-        try FLAGS.append(b.allocator, "-DHARDSTACKTESTS");
-    if (use_4_vector)
-        try FLAGS.append(b.allocator, "-DLUA_VECTOR_SIZE=4");
-    if (use_double_vector)
-        try FLAGS.append(b.allocator, "-DLUA_VECTOR_DOUBLE=1");
-
-    for (cxxflags) |flag| {
-        try FLAGS.append(b.allocator, flag);
-    }
-
-    const compile_flags = FLAGS.items;
-
-    const libCommon = buildCommon(b, target, luau_dep, optimize, version, compile_flags);
-    const libAst = buildAst(b, target, luau_dep, optimize, version, compile_flags, libCommon);
-    const libBytecode = buildBytecode(b, target, luau_dep, optimize, version, compile_flags, libCommon);
-    const libCompiler = buildCompiler(b, target, luau_dep, optimize, version, compile_flags, libAst, libBytecode);
-    const libVM = buildVM(b, target, luau_dep, optimize, version, compile_flags, sanitize_c, libCommon);
-    const libInliner = buildInliner(b, target, luau_dep, optimize, version, compile_flags, libVM, libBytecode);
-    const libConfig = buildConfig(b, target, luau_dep, optimize, version, compile_flags, libCommon, libAst, libCompiler, libVM);
-    const libCodeGen = buildCodeGen(b, target, luau_dep, optimize, version, compile_flags, sanitize_c, libVM);
-    const libAnalysis = try buildAnalysis(b, target, luau_dep, optimize, version, compile_flags, libAst, libConfig, libCompiler, libVM);
+    const needs_cpp = !external_api or build_Ast or build_Analysis;
 
     const mod = b.addModule("root", .{
         .root_source_file = b.path("src/lib.zig"),
         .target = target,
         .optimize = optimize,
-        .link_libcpp = true,
+        .link_libcpp = needs_cpp,
     });
     mod.addImport("c", c_module);
     mod.addOptions("config", config);
@@ -137,65 +120,105 @@ pub fn build(b: *Build) !void {
     const vector_size: usize = if (use_4_vector) 4 else 3;
     mod.addCMacro("LUA_VECTOR_SIZE", b.fmt("{}", .{vector_size}));
 
-    mod.addIncludePath(b.path("src"));
+    if (needs_cpp) {
+        var FLAGS: std.ArrayList([]const u8) = .empty;
 
-    mod.addCSourceFile(.{ .file = b.path("src/bridge.cpp"), .flags = compile_flags });
+        try FLAGS.append(b.allocator, "-DLUA_USE_LONGJMP=" ++ if (use_longjmp) "1" else "0");
+        try FLAGS.append(b.allocator, "-DLUA_API=extern\"C\"");
+        try FLAGS.append(b.allocator, "-DLUACODE_API=extern\"C\"");
+        try FLAGS.append(b.allocator, "-DLUACODEGEN_API=extern\"C\"");
+        try FLAGS.append(b.allocator, "-DLUAJITINLINER_API=extern\"C\"");
+        if (external_api) {
+            try FLAGS.append(b.allocator, "-DZIG_LUAU_EXTERNAL_API");
+            try FLAGS.append(b.allocator, "-DZIG_LUAU_VM_ONLY");
+        }
+        if (hard_mem_tests > 0)
+            try FLAGS.append(b.allocator, b.fmt("-DHARDMEMTESTS={d}", .{hard_mem_tests}));
+        if (hard_stack_tests)
+            try FLAGS.append(b.allocator, "-DHARDSTACKTESTS");
+        if (use_4_vector)
+            try FLAGS.append(b.allocator, "-DLUA_VECTOR_SIZE=4");
+        if (use_double_vector)
+            try FLAGS.append(b.allocator, "-DLUA_VECTOR_DOUBLE=1");
 
-    if (build_Ast) {
-        linkIncludePath(mod, libAst);
-        mod.linkLibrary(libAst);
-        mod.addCSourceFiles(.{
-            .flags = compile_flags,
-            .root = b.path("src/Ast/"),
-            .files = if (optimize == .debug or optimize == .safe) &.{
-                "Parser.cpp",
-                "Class.cpp",
-            } else &.{
-                "Parser.cpp",
-            },
-        });
-    }
-    if (build_Analysis) {
-        linkIncludePath(mod, libAnalysis);
-        mod.linkLibrary(libAnalysis);
-        mod.addCSourceFiles(.{
-            .flags = compile_flags,
-            .root = b.path("src/Analysis/"),
-            .files = &.{
-                "FileUtils.cpp",
-                "AstJsonEncoder.cpp",
-                "Frontend.cpp",
-                "FileResolver.cpp",
-                "GenericConfigResolver.cpp",
-            },
-        });
-    }
-    if (build_CodeGen) {
-        linkIncludePath(mod, libCodeGen);
-        mod.linkLibrary(libCodeGen);
-    }
-    if (build_Compiler) {
-        linkIncludePath(mod, libCompiler);
-        mod.linkLibrary(libCompiler);
-        mod.addCSourceFile(.{
-            .file = b.path("src/Compiler/Compiler.cpp"),
-            .flags = compile_flags,
-        });
-    }
-    if (build_VM) {
-        linkIncludePath(mod, libVM);
-        mod.linkLibrary(libVM);
-        if (optimize == .debug or optimize == .safe) {
+        for (cxxflags) |flag| {
+            try FLAGS.append(b.allocator, flag);
+        }
+
+        const compile_flags = FLAGS.items;
+
+        const libCommon = buildCommon(b, target, luau_dep, optimize, version, compile_flags);
+        const libAst = buildAst(b, target, luau_dep, optimize, version, compile_flags, libCommon);
+        const libBytecode = buildBytecode(b, target, luau_dep, optimize, version, compile_flags, libCommon);
+        const libCompiler = buildCompiler(b, target, luau_dep, optimize, version, compile_flags, libAst, libBytecode);
+        const libVM = buildVM(b, target, luau_dep, optimize, version, compile_flags, sanitize_c, libCommon);
+        const libInliner = buildInliner(b, target, luau_dep, optimize, version, compile_flags, libVM, libBytecode);
+        const libConfig = buildConfig(b, target, luau_dep, optimize, version, compile_flags, libCommon, libAst, libCompiler, libVM);
+        const libCodeGen = buildCodeGen(b, target, luau_dep, optimize, version, compile_flags, sanitize_c, libVM);
+        const libAnalysis = try buildAnalysis(b, target, luau_dep, optimize, version, compile_flags, libAst, libConfig, libCompiler, libVM);
+
+        mod.addIncludePath(b.path("src"));
+        linkIncludePath(mod, libCommon);
+        mod.addIncludePath(luau_dep.path("VM/include"));
+
+        mod.addCSourceFile(.{ .file = b.path("src/bridge.cpp"), .flags = compile_flags });
+
+        if (build_Ast) {
+            linkIncludePath(mod, libAst);
+            mod.linkLibrary(libAst);
+            mod.addCSourceFiles(.{
+                .flags = compile_flags,
+                .root = b.path("src/Ast/"),
+                .files = if (optimize == .debug or optimize == .safe) &.{
+                    "Parser.cpp",
+                    "Class.cpp",
+                } else &.{
+                    "Parser.cpp",
+                },
+            });
+        }
+        if (build_Analysis) {
+            linkIncludePath(mod, libAnalysis);
+            mod.linkLibrary(libAnalysis);
+            mod.addCSourceFiles(.{
+                .flags = compile_flags,
+                .root = b.path("src/Analysis/"),
+                .files = &.{
+                    "FileUtils.cpp",
+                    "AstJsonEncoder.cpp",
+                    "Frontend.cpp",
+                    "FileResolver.cpp",
+                    "GenericConfigResolver.cpp",
+                },
+            });
+        }
+        if (build_CodeGen) {
+            linkIncludePath(mod, libCodeGen);
+            mod.linkLibrary(libCodeGen);
+        }
+        if (build_Compiler) {
+            linkIncludePath(mod, libCompiler);
+            mod.linkLibrary(libCompiler);
             mod.addCSourceFile(.{
-                .file = b.path("src/VM/acc.cpp"),
+                .file = b.path("src/Compiler/Compiler.cpp"),
                 .flags = compile_flags,
             });
-            mod.addIncludePath(luau_dep.path("VM/src"));
         }
-    }
-    if (build_Inliner) {
-        linkIncludePath(mod, libInliner);
-        mod.linkLibrary(libInliner);
+        if (build_VM and !external_api) {
+            linkIncludePath(mod, libVM);
+            mod.linkLibrary(libVM);
+            if (optimize == .debug or optimize == .safe) {
+                mod.addCSourceFile(.{
+                    .file = b.path("src/VM/acc.cpp"),
+                    .flags = compile_flags,
+                });
+                mod.addIncludePath(luau_dep.path("VM/src"));
+            }
+        }
+        if (build_Inliner) {
+            linkIncludePath(mod, libInliner);
+            mod.linkLibrary(libInliner);
+        }
     }
 
     const lib = b.addLibrary(.{
@@ -221,27 +244,31 @@ pub fn build(b: *Build) !void {
         .use_llvm = !no_llvm,
     });
 
-    // Tests
-    const tests = b.addTest(.{
-        .name = if (use_zig_backend) "zig-tests" else "tests",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/tests.zig"),
-            .target = target,
-            .optimize = optimize,
-        }),
-        .use_llvm = !no_llvm,
-    });
-    tests.root_module.addImport("luau", mod);
-
     const run_lib_tests = b.addRunArtifact(lib_tests);
-    const run_tests = b.addRunArtifact(tests);
     const test_step = b.step("test", "Run zig-luau tests");
     test_step.dependOn(&run_lib_tests.step);
-    test_step.dependOn(&run_tests.step);
 
-    if (!no_bin) {
+    if (!no_bin)
         b.installArtifact(lib_tests);
-        b.installArtifact(tests);
+
+    if (!external_api) {
+        // Tests
+        const tests = b.addTest(.{
+            .name = if (use_zig_backend) "zig-tests" else "tests",
+            .root_module = b.createModule(.{
+                .root_source_file = b.path("src/tests.zig"),
+                .target = target,
+                .optimize = optimize,
+            }),
+            .use_llvm = !no_llvm,
+        });
+        tests.root_module.addImport("luau", mod);
+
+        const run_tests = b.addRunArtifact(tests);
+        test_step.dependOn(&run_tests.step);
+
+        if (!no_bin)
+            b.installArtifact(tests);
     }
 
     // Examples

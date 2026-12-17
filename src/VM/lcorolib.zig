@@ -1,4 +1,4 @@
-const c = @import("c");
+const c = @import("api.zig").c_api;
 
 const lua = @import("lua.zig");
 

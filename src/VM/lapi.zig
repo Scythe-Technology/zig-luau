@@ -1,4 +1,4 @@
-const c = @import("c");
+const c = @import("api.zig").c_api;
 const std = @import("std");
 
 const build_config = @import("config");
@@ -102,11 +102,15 @@ pub fn Atoobject(L: *lua.State, idx: i32) ?*const lobject.TValue {
 }
 
 pub fn Apushvalue(L: *lua.State, o: *const lobject.TValue) void {
+    if (comptime build_config.external_api)
+        @compileError("lapi.Apushvalue is not available in external_api mode");
     L.top[0].setobj(L, o);
     api_incr_top(L);
 }
 
 pub fn Apushclass(L: *lua.State, lco: *lobject.LuauClass) void {
+    if (comptime build_config.external_api)
+        @compileError("lapi.Apushclass is not available in external_api mode");
     api_check(L, @as(?*anyopaque, @ptrCast(@alignCast(lco))) != null);
     L.top[0].setclassvalue(L, lco);
     api_incr_top(L);
@@ -759,7 +763,7 @@ pub fn pushvector3(
 ) if (lua.config.VECTOR_DOUBLE) Errorset.Table!void else void {
     if (comptime !build_config.use_zig_backend) {
         if (comptime lua.config.VECTOR_SIZE == 4)
-            @compileError("use zig backend for 4D vectors");
+            return c.lua_pushvector(@ptrCast(L), x, y, z, 0);
         return c.lua_pushvector(@ptrCast(L), x, y, z);
     }
     if (comptime lua.config.VECTOR_DOUBLE) {
@@ -779,7 +783,7 @@ pub fn pushvector4(
 ) if (lua.config.VECTOR_DOUBLE) Errorset.Table!void else void {
     if (comptime !build_config.use_zig_backend) {
         if (comptime lua.config.VECTOR_SIZE == 4)
-            @compileError("use zig backend for 4D vectors");
+            return c.lua_pushvector(@ptrCast(L), x, y, z, w orelse 0);
         return c.lua_pushvector(@ptrCast(L), x, y, z);
     }
     if (comptime lua.config.VECTOR_DOUBLE) {
@@ -1226,10 +1230,16 @@ pub fn pcallyieldable(L: *lua.State, nargs: i32, nresults: i32, errfunc: i32) i3
 }
 
 pub fn status(L: *lua.State) lua.Status {
+    if (comptime !build_config.use_zig_backend) {
+        return @fromBackingInt(@intCast(c.lua_status(@ptrCast(L))));
+    }
     return @fromBackingInt(@intCast(L.curr_status));
 }
 
 pub fn costatus(L: *lua.State, co: *lua.State) lua.CoStatus {
+    if (comptime !build_config.use_zig_backend) {
+        return @fromBackingInt(@intCast(c.lua_costatus(@ptrCast(L), @ptrCast(co))));
+    }
     api_check(L, L.global == co.global);
 
     if (co == L)
