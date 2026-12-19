@@ -1,12 +1,12 @@
 .{
     .name = .luau,
     .fingerprint = 0x5e07e249a70630b8,
-    .version = "0.0.0+750",
+    .version = "0.0.0+751",
     .minimum_zig_version = "0.16.0",
     .dependencies = .{
         .luau = .{
-            .url = "git+https://github.com/luau-lang/luau#0.750",
-            .hash = "N-V-__8AAE5GSwGsa9r2X8kP1xjyOgbLuaLpLsCiFZM_oQXc",
+            .url = "git+https://github.com/luau-lang/luau#0.751",
+            .hash = "N-V-__8AAIEWTgG-XTknoqtjUEBcTyiw-FRpofTwG7r8VGck",
         },
     },
     .paths = .{

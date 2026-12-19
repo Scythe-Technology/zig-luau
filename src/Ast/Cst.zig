@@ -34,6 +34,7 @@ pub const Node = extern struct {
         stat_for_in,
         stat_if,
         stat_while,
+        stat_try_catch,
         stat_assign,
         stat_compound_assign,
         stat_function,
@@ -78,6 +79,7 @@ pub const Node = extern struct {
                 .stat_for_in => StatForIn,
                 .stat_if => StatIf,
                 .stat_while => StatWhile,
+                .stat_try_catch => StatTryCatch,
                 .stat_assign => StatAssign,
                 .stat_compound_assign => StatCompoundAssign,
                 .stat_function => StatFunction,
@@ -322,6 +324,14 @@ pub const StatWhile = extern struct {
     annotationColonPosition: Location.Position,
 };
 
+pub const StatTryCatch = extern struct {
+    classIndex: Node.Kind = .stat_try_catch,
+
+    catchPosition: Location.Position,
+    thenPosition: Location.Position,
+    endPosition: Location.Position,
+};
+
 pub const StatAssign = extern struct {
     classIndex: Node.Kind = .stat_assign,
 
@@ -555,6 +565,7 @@ test "CstValuesCheck" {
         pub extern "c" const CstStatForInIndex: u8;
         pub extern "c" const CstStatIfIndex: u8;
         pub extern "c" const CstStatWhileIndex: u8;
+        pub extern "c" const CstStatTryCatchIndex: u8;
         pub extern "c" const CstStatAssignIndex: u8;
         pub extern "c" const CstStatCompoundAssignIndex: u8;
         pub extern "c" const CstStatFunctionIndex: u8;
@@ -597,6 +608,7 @@ test "CstValuesCheck" {
         pub extern "c" const CstStatForInSize: usize;
         pub extern "c" const CstStatIfSize: usize;
         pub extern "c" const CstStatWhileSize: usize;
+        pub extern "c" const CstStatTryCatchSize: usize;
         pub extern "c" const CstStatAssignSize: usize;
         pub extern "c" const CstStatCompoundAssignSize: usize;
         pub extern "c" const CstStatFunctionSize: usize;

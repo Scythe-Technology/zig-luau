@@ -81,6 +81,7 @@ pub const Node = extern struct {
         stat_block,
         stat_if,
         stat_while,
+        stat_try_catch,
         stat_repeat,
         stat_break,
         stat_continue,
@@ -144,6 +145,7 @@ pub const Node = extern struct {
                 .stat_block => StatBlock,
                 .stat_if => StatIf,
                 .stat_while => StatWhile,
+                .stat_try_catch => StatTryCatch,
                 .stat_repeat => StatRepeat,
                 .stat_break => StatBreak,
                 .stat_continue => StatContinue,
@@ -212,6 +214,7 @@ pub const Node = extern struct {
                 .stat_block,
                 .stat_if,
                 .stat_while,
+                .stat_try_catch,
                 .stat_repeat,
                 .stat_break,
                 .stat_continue,
@@ -1089,6 +1092,34 @@ pub const StatWhile = extern struct {
         if (try Visitor.visit(visitor, self)) {
             try self.condition.visit(visitor);
             try self.body.visit(visitor);
+        }
+    }
+};
+
+// try tryBody catch catchVar then catchBody end
+pub const StatTryCatch = extern struct {
+    vtable: *const anyopaque,
+
+    classIndex: Node.Kind = .stat_try_catch,
+    location: Location,
+    hasSemicolon: bool = false,
+
+    tryBody: *StatBlock,
+
+    // Bound to the caught error and in scope for catchBody only
+    catchVar: *Local,
+    catchBody: *StatBlock,
+
+    pub const is = IsFn;
+    pub const as = AsCastFn;
+    pub const asExpr = AsExprCastFn;
+    pub const asStat = AsStatCastFn;
+    pub const asType = AsTypeCastFn;
+
+    pub fn visit(self: *@This(), visitor: anytype) !void {
+        if (try Visitor.visit(visitor, self)) {
+            try self.tryBody.visit(visitor);
+            try self.catchBody.visit(visitor);
         }
     }
 };
@@ -2345,6 +2376,7 @@ test "AstValuesCheck" {
         pub extern "c" const AstStatBlockIndex: u8;
         pub extern "c" const AstStatIfIndex: u8;
         pub extern "c" const AstStatWhileIndex: u8;
+        pub extern "c" const AstStatTryCatchIndex: u8;
         pub extern "c" const AstStatRepeatIndex: u8;
         pub extern "c" const AstStatBreakIndex: u8;
         pub extern "c" const AstStatContinueIndex: u8;
@@ -2405,6 +2437,7 @@ test "AstValuesCheck" {
         pub extern "c" const AstStatBlockSize: usize;
         pub extern "c" const AstStatIfSize: usize;
         pub extern "c" const AstStatWhileSize: usize;
+        pub extern "c" const AstStatTryCatchSize: usize;
         pub extern "c" const AstStatRepeatSize: usize;
         pub extern "c" const AstStatBreakSize: usize;
         pub extern "c" const AstStatContinueSize: usize;

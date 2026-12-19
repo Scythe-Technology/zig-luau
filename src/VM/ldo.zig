@@ -243,5 +243,6 @@ pub fn isyieldable(L: *lua.State) bool {
     if (comptime !build_config.use_zig_backend) {
         return c.lua_isyieldable(@ptrCast(L)) != 0;
     }
-    return L.nCcalls <= L.baseCcalls;
+    std.debug.assert(L.nCcalls >= L.baseCcalls);
+    return L.nCcalls == L.baseCcalls;
 }
